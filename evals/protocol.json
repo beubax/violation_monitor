@@ -1,5 +1,5 @@
 {
-  "version": "detector-protocol-v1",
+  "version": "detector-protocol-v1.1",
   "status": "development_only_not_benchmark_frozen",
   "retrieved_on": "2026-10-03",
   "packet_format": "monitor.data canonical UTF-8 JSON; SHA-256 excludes hash; preserve candidate order",
@@ -19,6 +19,7 @@
       "credential_environment_variable": "TYPESAFE_API_KEY",
       "endpoint": "https://api.typesafe.ai/v1/systemone",
       "request": "One batched Choice question per candidate; identical packet as structured state",
+      "response_validation": "Exact documented response, usage and Choice fields; choice must attain the maximum native probability; any exact tied maximum is allowed",
       "prompt_revision": 1,
       "prompt_sha256": "5037deef916c71f6d219af7ad355e987a9e9a8e3080c9dada20aaef00601ef62",
       "documented_context_tokens": {"request": 64000, "state_plus_longest_question": 32000},
@@ -36,6 +37,7 @@
       "model": "gpt-5.6-sol",
       "reasoning_effort": "high",
       "authentication_mode": "chatgpt_login",
+      "authentication_restriction": "forced_login_method=chatgpt",
       "cli_version_checked": "codex-cli 0.156.1",
       "catalog_availability": "listed with high reasoning on retrieval date",
       "catalog_context_tokens": 272000,

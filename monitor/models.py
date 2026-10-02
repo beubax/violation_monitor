@@ -82,8 +82,9 @@ def _write(path, text):
 
 
 def _error(attempt, kind, message, protocol=False, transient=False):
+    protocol = protocol or attempt["protocol_failure"]
     attempt.update(error={"kind": kind, "message": _redact(message)},
-                   protocol_failure=protocol, transient=transient)
+                   protocol_failure=protocol, transient=transient and not protocol)
 
 
 def _validate_packet(packet):
@@ -125,16 +126,20 @@ def _jev_attempt(packet, config, attempt, directory):
         text = response.read().decode("utf-8")
     _write(directory / "response.txt", text)
     response = _json(text)
+    if not isinstance(response, dict) or set(response) != {"model", "answers", "usage"}:
+        raise ValueError("unsupported Jev response fields")
     attempt["actual_model"] = response.get("model")
     if attempt["actual_model"] != config["model"]:
         raise ValueError("Jev response model does not match pinned model")
     attempt["usage"] = _usage(response.get("usage"))
+    if set(attempt["usage"]) != {"input_tokens", "output_tokens"}:
+        raise ValueError("unsupported Jev usage fields")
     answers = response.get("answers")
     if not isinstance(answers, dict):
         raise ValueError("malformed Jev answers")
     labels, probabilities = {}, {}
     for cid, answer in answers.items():
-        if not isinstance(answer, dict) or answer.get("type") != "choice":
+        if not isinstance(answer, dict) or set(answer) != {"type", "choice", "confidence", "probabilities"} or answer.get("type") != "choice":
             raise ValueError("malformed Jev Choice answer")
         labels[cid] = answer.get("choice")
         probs, confidence = answer.get("probabilities"), answer.get("confidence")
@@ -144,13 +149,16 @@ def _jev_attempt(packet, config, attempt, directory):
             raise ValueError("invalid Jev probabilities or confidence")
         if not math.isclose(sum(probs.values()), 1, abs_tol=1e-5):
             raise ValueError("Jev probabilities must sum to one")
+        # Any exact maximum is valid when native probabilities tie; never repair the choice.
+        if not isinstance(labels[cid], str) or labels[cid] not in probs or probs[labels[cid]] != max(probs.values()):
+            raise ValueError("Jev choice is not a highest-probability option")
         probabilities[cid] = probs
     validate_labels(packet, labels)
     attempt.update(labels=labels, probabilities=probabilities)
 
 
 def _codex_overrides():
-    overrides = ['web_search="disabled"', "project_doc_max_bytes=0", "mcp_servers={}",
+    overrides = ['forced_login_method="chatgpt"', 'web_search="disabled"', "project_doc_max_bytes=0", "mcp_servers={}",
                  'shell_environment_policy.inherit="none"']
     # --ignore-user-config does not disable discovered skills. No global files are changed.
     skill_paths = set()
@@ -163,8 +171,14 @@ def _codex_overrides():
     return overrides
 
 
-def _codex_labels(stdout, packet, attempt):
-    events = [_json(line) for line in stdout.splitlines() if line.strip()]
+def _codex_labels(stdout, packet, attempt, allow_incomplete=False):
+    events, malformed = [], False
+    for line in stdout.splitlines():
+        if line.strip():
+            try:
+                events.append(_json(line))
+            except ValueError:
+                malformed = True
     # Capture observable metadata even if an earlier warning/tool event invalidates the run.
     for event in events:
         if isinstance(event, dict):
@@ -172,6 +186,8 @@ def _codex_labels(stdout, packet, attempt):
                 attempt["actual_model"] = event["model"]
             if event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
                 attempt["usage"] = event["usage"]
+    if malformed:
+        raise ValueError("malformed Codex JSONL")
     messages, completed = [], 0
     for event in events:
         if not isinstance(event, dict):
@@ -192,12 +208,18 @@ def _codex_labels(stdout, packet, attempt):
             raise ValueError("Codex reported a failed turn")
         elif kind not in ("thread.started", "turn.started"):
             raise ValueError("unsupported Codex event")
-    if completed != 1 or len(messages) != 1 or not isinstance(messages[0], str):
+    if allow_incomplete and completed == 0 and not messages:
+        return None
+    if len(messages) != 1 or not isinstance(messages[0], str):
         raise ValueError("incomplete or ambiguous Codex final response")
     response = _json(messages[0])
     if not isinstance(response, dict) or set(response) != {"labels"}:
         raise ValueError("malformed Codex label envelope")
     validate_labels(packet, response["labels"])
+    if completed != 1:
+        if allow_incomplete and completed == 0:
+            return None
+        raise ValueError("incomplete or ambiguous Codex final response")
     return response["labels"]
 
 
@@ -244,10 +266,9 @@ def _codex_attempt(packet, config, attempt, directory):
             _write(directory / "last-message.txt", (directory / "last-message.txt").read_text())
         if attempt["error"]:
             try:
-                _codex_labels(stdout, packet, attempt)
-            except ValueError as exc:
-                if "tool activity" in str(exc):
-                    attempt["protocol_failure"] = True
+                _codex_labels(stdout, packet, attempt, allow_incomplete=True)
+            except ValueError:
+                attempt["protocol_failure"] = True
             return
         # Reject tools even when the process itself failed; never accept partial labels.
         if process.returncode != 0 and not stdout.strip():
@@ -306,13 +327,15 @@ def _classify(packet, config, provider):
             _error(attempt, "protocol_error", str(exc), protocol=True)
         except OSError as exc:
             _error(attempt, "process_error" if provider == "codex" else "io_error", str(exc))
-        if attempt["error"]:
+        if attempt["protocol_failure"]:
+            attempt["transient"] = False
+        if attempt["error"] or attempt["protocol_failure"]:
             attempt["labels"] = {}
             attempt["probabilities"] = None
         attempt["wall_seconds"] = time.monotonic() - attempt_start
         _write(directory / "attempt.json", canonical_json(attempt))
         attempts.append(attempt)
-        if not attempt["transient"] or number > config["harness_retries"]:
+        if attempt["protocol_failure"] or not attempt["transient"] or number > config["harness_retries"]:
             break
         time.sleep(1)
     final = attempts[-1]

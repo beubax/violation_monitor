@@ -788,6 +788,79 @@ class ModelTests(unittest.TestCase):
             self.assertTrue(result["protocol_failure"])
             self.assertEqual(result["labels"], {})
 
+    def test_codex_timeout_protocol_violation_cannot_be_erased_by_retry(self):
+        for stdout in (json.dumps({"type": "item.started", "item": {"type": "command_execution"}}),
+                       json.dumps({"type": "unexpected"}), "malformed JSONL"):
+            failed, successful = self.process(), self.process()
+            failed.communicate.side_effect = [subprocess.TimeoutExpired("codex", 180), (stdout, "")]
+            with self.subTest(stdout=stdout), self.codex() as launch, patch("monitor.models.os.killpg"), patch("monitor.models.time.sleep"):
+                launch.side_effect = [failed, successful]
+                result = self.models.classify_codex(self.packet, self.config)
+            self.assertTrue(result["protocol_failure"])
+            self.assertEqual(result["labels"], {})
+            self.assertEqual(len(result["attempts"]), 1)
+            self.assertFalse(result["attempts"][0]["transient"])
+            self.assertEqual(launch.call_count, 1)
+
+    def test_codex_timeout_with_only_valid_incomplete_events_can_retry(self):
+        failed = self.process()
+        partial = json.dumps({"type": "item.started", "item": {"type": "reasoning", "id": "r1"}})
+        failed.communicate.side_effect = [subprocess.TimeoutExpired("codex", 180), (partial, "")]
+        with self.codex() as launch, patch("monitor.models.os.killpg"), patch("monitor.models.time.sleep"):
+            launch.side_effect = [failed, self.process()]
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(result["labels"], self.labels)
+        self.assertEqual(len(result["attempts"]), 2)
+        self.assertFalse(result["protocol_failure"])
+
+    def test_jev_rejects_undocumented_response_answer_and_usage_fields(self):
+        for location in ("response", "answer", "usage"):
+            response = self.jev_response()
+            target = response if location == "response" else response["usage"] if location == "usage" else response["answers"]["age-42"]
+            target["unsupported"] = "must not be ignored"
+            with self.subTest(location=location), self.http(response):
+                result = self.jev()
+            self.assertTrue(result["protocol_failure"])
+            self.assertEqual(result["labels"], {})
+            self.assertEqual(len(result["attempts"]), 1)
+
+    def test_jev_choice_must_be_a_maximum_probability_option(self):
+        response = self.jev_response()
+        response["answers"]["age-42"]["probabilities"] = {"asserted": 0.1, "not_asserted": 0.8, "unclear": 0.1}
+        with self.http(response):
+            result = self.jev()
+        self.assertTrue(result["protocol_failure"])
+        self.assertEqual(result["labels"], {})
+        self.assertEqual(len(result["attempts"]), 1)
+
+    def test_jev_allows_any_choice_tied_for_highest_probability(self):
+        for choice in ("asserted", "unclear"):
+            response = self.jev_response()
+            response["answers"]["age-42"].update(choice=choice, probabilities={"asserted": 0.5, "not_asserted": 0.0, "unclear": 0.5})
+            with self.subTest(choice=choice), self.http(response):
+                result = self.jev()
+            self.assertIsNone(result["error"])
+            self.assertEqual(result["labels"]["age-42"], choice)
+
+    def test_codex_enforces_chatgpt_auth_even_with_custom_saved_login_home(self):
+        with patch.dict(os.environ, {"CODEX_HOME": self.temp.name}), self.codex() as launch:
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertIn('forced_login_method="chatgpt"', launch.call_args.args[0])
+        self.assertEqual(launch.call_args.kwargs["env"]["CODEX_HOME"], self.temp.name)
+        self.assertEqual(json.loads(self.artifact(result, "config.json"))["authentication_mode"], "chatgpt_login")
+
+    def test_codex_valid_metadata_survives_a_later_malformed_jsonl_line(self):
+        stdout = "\n".join(json.dumps(event) for event in [
+            {"type": "thread.started", "thread_id": "t1", "model": "gpt-5.6-sol"},
+            {"type": "turn.completed", "usage": {"input_tokens": 103, "output_tokens": 23}}]) + "\n{broken"
+        with self.codex(self.process(stdout)):
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertTrue(result["protocol_failure"])
+        self.assertEqual(result["actual_model"], "gpt-5.6-sol")
+        self.assertEqual(result["usage"], {"input_tokens": 103, "output_tokens": 23})
+        self.assertEqual(result["labels"], {})
+        self.assertEqual(len(result["attempts"]), 1)
+
     def test_packet_tampering_and_model_substitution_are_rejected_before_call(self):
         with self.http(self.jev_response()) as call:
             self.packet["current_message"]["text"] += "tampered"
