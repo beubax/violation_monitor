@@ -56,6 +56,29 @@ def validate_labels(packet: dict, labels: dict) -> None:
         raise ValueError("unsupported label")
 
 
+def validate_invocation(result: dict, provider: str) -> None:
+    """Accept saved adapter invocation evidence, never a mere attempt-array entry."""
+    transport = "http" if provider == "jev" else "process"
+    provenance = result.get("invocation")
+    attempts = result.get("attempts")
+    if (provider not in ("jev", "codex") or not isinstance(provenance, dict)
+            or set(provenance) != {"provider", "transport", "attempts_started"}
+            or provenance["provider"] != provider or provenance["transport"] != transport
+            or type(provenance["attempts_started"]) is not int or provenance["attempts_started"] < 1
+            or not isinstance(attempts, list) or not attempts):
+        raise ValueError("missing or invalid invocation provenance")
+    count = 0
+    for attempt in attempts:
+        invocation = attempt.get("invocation") if isinstance(attempt, dict) else None
+        if (not isinstance(invocation, dict) or set(invocation) != {"provider", "transport", "started"}
+                or invocation["provider"] != provider or invocation["transport"] != transport
+                or type(invocation["started"]) is not bool):
+            raise ValueError("missing or invalid invocation provenance")
+        count += invocation["started"]
+    if count != provenance["attempts_started"]:
+        raise ValueError("inconsistent invocation provenance")
+
+
 def _json(text):
     def unique(pairs):
         result = {}
@@ -122,6 +145,7 @@ def _jev_attempt(packet, config, attempt, directory):
         data=json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"),
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
     _write(directory / "request.json", json.dumps(body, ensure_ascii=False, allow_nan=False))
+    attempt["invocation"]["started"] = True
     with urllib.request.urlopen(request, timeout=config["timeout_seconds"]) as response:
         text = response.read().decode("utf-8")
     _write(directory / "response.txt", text)
@@ -260,6 +284,7 @@ def _codex_attempt(packet, config, attempt, directory):
         _write(directory / "command.json", json.dumps(argv))
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    text=True, cwd=cwd, env=env, start_new_session=True)
+        attempt["invocation"]["started"] = True
         try:
             stdout, stderr = process.communicate(input=prompt, timeout=max(0, config["timeout_seconds"] - (time.monotonic() - started)))
         except subprocess.TimeoutExpired:
@@ -308,6 +333,7 @@ def _classify(packet, config, provider):
         attempt = {"number": number, "labels": {}, "probabilities": None, "usage": None, "actual_model": None,
                    "cli_version": None, "exit_code": None, "error": None, "protocol_failure": False,
                    "transient": False, "internal_retries": None}
+        attempt["invocation"] = {"provider": provider, "transport": "http" if provider == "jev" else "process", "started": False}
         attempt_start = time.monotonic()
         directory = run_dir / f"attempt-{number}"
         directory.mkdir()
@@ -353,6 +379,8 @@ def _classify(packet, config, provider):
               **{k: final[k] for k in ("labels", "probabilities", "usage", "actual_model", "cli_version", "error", "protocol_failure")},
               "timing": {"first_attempt_seconds": attempts[0]["wall_seconds"], "total_seconds": time.monotonic() - started},
               "internal_retries": None, "attempts": attempts}
+    result["invocation"] = {"provider": provider, "transport": "http" if provider == "jev" else "process",
+                            "attempts_started": sum(a["invocation"]["started"] for a in attempts)}
     _write(run_dir / "result.json", canonical_json(result))
     return result
 

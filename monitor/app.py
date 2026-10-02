@@ -108,8 +108,9 @@ class JobManager:
                         if len(matching) != 1 or matching[0]["mode"] not in ("live", "recorded"):
                             raise ValueError("invalid real recording origin")
                         raw = matching[0]["result"]
-                        if not evaluate._envelope(raw) or not raw.get("attempts") or raw.get("model") != pinned[lane]["model"]:
+                        if not evaluate._envelope(raw) or raw.get("model") != pinned[lane]["model"]:
                             raise ValueError("recording has no real provider attempt or wrong pinned model")
+                        evaluate.models.validate_invocation(raw, lane)
                         result = evaluate._result(packet, {"provider": lane, "packet_id": packet["id"], "phase": "accuracy", "round": 0},
                             {**manifest["protocol"], "execution": {"mode": "recorded"}}, path, {}, {lane: rows})
                         if result != matching[0]["result"] or (not result.get("error") and not evaluate._valid(result, {c["id"]: None for c in packet["candidates"]})):

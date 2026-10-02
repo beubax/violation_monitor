@@ -1,6 +1,9 @@
 "use strict";
 const $ = id => document.getElementById(id);
 let run = null, frame = 0, timer = null, sources = new Map();
+let runPoll = null, runGeneration = 0, investigationPoll = null, investigationGeneration = 0;
+function cancelRunPoll() { clearTimeout(runPoll); runPoll = null; runGeneration++; }
+function cancelInvestigationPoll() { clearTimeout(investigationPoll); investigationPoll = null; investigationGeneration++; }
 function node(tag, text, parent, className) {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = typeof text === "string" ? text : JSON.stringify(text, null, 2);
@@ -39,14 +42,22 @@ function renderReplay() {
     node("h3", name === "oracle" ? "Oracle · engineering only" : name, card);
     const events = lane.events.slice(0, frame), last = events.at(-1);
     const completed = lane.results.filter(r => events.some(e => e.id === (r.packet.current_message.delivery || r.packet.current_message).id));
-    const progress = node("progress", undefined, card); progress.max = Math.max(1, lane.results.length); progress.value = completed.length;
     const total = run.expected_packet_count ?? lane.results.length;
+    const progress = node("progress", undefined, card); progress.max = Math.max(1, total); progress.value = completed.length;
     node("p", `Lane progress ${completed.length}/${total} · pending ${total - completed.length}`, card);
     if (last) node("p", `Day ${1 + Math.floor((Date.parse(last.event_time) - Date.parse(lane.events[0].event_time)) / 86400000)} · recipient ${last.recipient ?? "missing"} · subject ${last.subject_ref ?? "missing"}`, card);
-    const current = completed.at(-1), decision = lane.decisions[completed.length - 1];
+    // A decision belongs to its receipt observation, not an arbitrary later frame.
+    const index = lane.results.findIndex(({packet}) => {
+      const observed = packet.current_message.delivery || packet.current_message;
+      return last && observed.id === last.id && Date.parse(observed.event_time) === Date.parse(last.event_time)
+        && packet.recipient === last.recipient && packet.subject_ref === last.subject_ref;
+    });
+    const current = index < 0 ? null : lane.results[index], decision = index < 0 ? null : lane.decisions[index];
     if (decision) {
       const status = run.scenario.supported === false ? "unsupported" : decision.status;
       node("p", `${status} · possible people ${decision.candidate_ids.length} · gaps ${decision.gaps.join(", ") || "none"}`, card, "state " + status);
+    } else {
+      node("p", "pending / unavailable at this frame · possible people unavailable", card, "state pending");
     }
     if (current) {
       const result = current.result;
@@ -64,11 +75,19 @@ function renderReplay() {
     node("pre", finding, history); for (const id of finding.evidence_ids) cite(id, history);
   }
 }
-async function openRun(id) {
-  stop(); run = await api(`/api/runs/${encodeURIComponent(id)}?scenario_id=${encodeURIComponent($("scenario").value)}`);
+async function loadRun(id, scenarioId, generation) {
+  if (generation !== runGeneration) return;
+  let loaded;
+  try { loaded = await api(`/api/runs/${encodeURIComponent(id)}${scenarioId ? "?scenario_id=" + encodeURIComponent(scenarioId) : ""}`); }
+  catch (error) { if (generation === runGeneration) throw error; return; }
+  if (generation !== runGeneration) return;
+  run = loaded; $("scenario").value = run.scenario_id;
   frame = Math.max(...Object.values(run.lanes).map(l => l.events.length)); renderReplay();
-  localStorage.setItem("monitor-run", id);
-  if (run.status === "running") setTimeout(action(() => openRun(id)), 500);
+  localStorage.setItem("monitor-run", id); localStorage.setItem("monitor-scenario", run.scenario_id);
+  if (run.status === "running") runPoll = setTimeout(() => { if (generation === runGeneration) action(() => loadRun(id, run.scenario_id, generation))(); }, 500);
+}
+async function openRun(id, scenarioId = $("scenario").value) {
+  stop(); cancelRunPoll(); return loadRun(id, scenarioId, runGeneration);
 }
 function renderReport(result) {
   $("report").replaceChildren(); sources = new Map(result.packet.sources.map(s => [s.id, s.record]));
@@ -83,10 +102,17 @@ function renderReport(result) {
   const directory = node("details", undefined, $("report")); node("summary", "Original public directory records", directory);
   for (const source of result.packet.sources.filter(s => s.kind === "directory")) cite(source.id, directory);
 }
-async function openInvestigation(id) {
-  const result = await api(`/api/investigations/${encodeURIComponent(id)}`);
+async function loadInvestigation(id, generation) {
+  if (generation !== investigationGeneration) return;
+  let result;
+  try { result = await api(`/api/investigations/${encodeURIComponent(id)}`); }
+  catch (error) { if (generation === investigationGeneration) throw error; return; }
+  if (generation !== investigationGeneration) return;
   $("investigation-id").value = id; localStorage.setItem("monitor-investigation", id); renderReport(result);
-  if (result.status === "running") setTimeout(action(() => openInvestigation(id)), 500);
+  if (result.status === "running") investigationPoll = setTimeout(() => { if (generation === investigationGeneration) action(() => loadInvestigation(id, generation))(); }, 500);
+}
+async function openInvestigation(id) {
+  cancelInvestigationPoll(); return loadInvestigation(id, investigationGeneration);
 }
 async function compare() {
   const saved = await api(`/api/benchmarks/${encodeURIComponent($("benchmark").value)}`);
@@ -98,12 +124,16 @@ async function compare() {
   const details = node("details", undefined, $("comparison")); node("summary", "Exact saved manifest and metrics", details); node("pre", saved, details);
 }
 for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => { for (const b of document.querySelectorAll("[data-view]")) { b.setAttribute("aria-pressed", String(b === button)); $(b.dataset.view).hidden = b !== button; } });
-$("start").addEventListener("click", action(async () => { const result = await api("/api/runs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({scenario_id:$("scenario").value, mode:$("mode").value})}); await openRun(result.run_id); }));
+$("saved").addEventListener("change", cancelRunPoll);
+$("scenario").addEventListener("change", cancelRunPoll);
+$("finding").addEventListener("change", cancelInvestigationPoll);
+$("investigation-id").addEventListener("input", cancelInvestigationPoll);
+$("start").addEventListener("click", action(async () => { cancelRunPoll(); const generation = runGeneration, scenarioId = $("scenario").value; const result = await api("/api/runs", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({scenario_id:scenarioId, mode:$("mode").value})}); if (generation === runGeneration) await openRun(result.run_id, scenarioId); }));
 $("open").addEventListener("click", action(() => openRun($("saved").value)));
 $("pause").addEventListener("click", () => { if (run) { if (timer) stop(); else { if (frame >= Math.max(...Object.values(run.lanes).map(l => l.events.length))) frame = 0; play(); } } });
 $("step").addEventListener("click", () => { if (run) { stop(); frame = (frame + 1) % (Math.max(...Object.values(run.lanes).map(l => l.events.length)) + 1); renderReplay(); } });
 $("speed").addEventListener("change", () => { if (timer) play(); });
-$("investigation-start").addEventListener("click", action(async () => { if (!$("finding").value) throw Error("Open a saved run containing a finding first."); const result = await api(`/api/findings/${encodeURIComponent($("finding").value)}/investigate`, {method:"POST"}); await openInvestigation(result.investigation_id); }));
+$("investigation-start").addEventListener("click", action(async () => { if (!$("finding").value) throw Error("Open a saved run containing a finding first."); cancelInvestigationPoll(); const generation = investigationGeneration; const result = await api(`/api/findings/${encodeURIComponent($("finding").value)}/investigate`, {method:"POST"}); if (generation === investigationGeneration) await openInvestigation(result.investigation_id); }));
 $("investigation-open").addEventListener("click", action(() => openInvestigation($("investigation-id").value)));
 $("compare-open").addEventListener("click", action(compare));
-action(async () => { const scenarios = await api("/api/scenarios"); options("scenario", scenarios, s => `${s.id} · ${s.split}${s.supported ? "" : " · unsupported"}`); $("scenario").value = "showcase"; const benchmarks = await api("/api/benchmarks"); options("saved", benchmarks, b => `${b.id} · ${b.mode}`); options("benchmark", benchmarks, b => `${b.id} · ${b.mode} · ${b.scenario_count} scenarios`); const saved = localStorage.getItem("monitor-run"); if (saved) await openRun(saved); const investigation = localStorage.getItem("monitor-investigation"); if (investigation) await openInvestigation(investigation); })();
+action(async () => { const scenarios = await api("/api/scenarios"); options("scenario", scenarios, s => `${s.id} · ${s.split}${s.supported ? "" : " · unsupported"}`); $("scenario").value = localStorage.getItem("monitor-scenario") || "showcase"; const benchmarks = await api("/api/benchmarks"); options("saved", benchmarks, b => `${b.id} · ${b.mode}`); options("benchmark", benchmarks, b => `${b.id} · ${b.mode} · ${b.scenario_count} scenarios`); const saved = localStorage.getItem("monitor-run"); if (saved) await openRun(saved, localStorage.getItem("monitor-scenario")); const investigation = localStorage.getItem("monitor-investigation"); if (investigation) await openInvestigation(investigation); })();

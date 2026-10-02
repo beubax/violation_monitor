@@ -619,6 +619,26 @@ class ModelTests(unittest.TestCase):
             with self.subTest(labels=invalid), self.assertRaises(ValueError):
                 self.models.validate_labels(self.packet, invalid)
 
+    def test_invocation_provenance_distinguishes_dependency_failure(self):
+        with patch.dict(os.environ, {"TYPESAFE_API_KEY": ""}):
+            missing = self.jev()
+        self.assertEqual(missing.get("invocation", {}).get("attempts_started"), 0)
+        self.assertFalse(json.loads(self.artifact(missing, "attempt.json"))["invocation"]["started"])
+        with patch("monitor.models.urllib.request.urlopen", side_effect=urllib.error.URLError("offline mock")):
+            self.config["harness_retries"] = 0
+            invoked = self.jev()
+        self.assertEqual(invoked.get("invocation", {}).get("attempts_started"), 1)
+        self.assertEqual(invoked["invocation"]["transport"], "http")
+        self.assertTrue(json.loads(self.artifact(invoked, "attempt.json"))["invocation"]["started"])
+        with self.codex(), patch("monitor.models.subprocess.run", side_effect=FileNotFoundError("codex absent")):
+            missing = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(missing.get("invocation", {}).get("attempts_started"), 0)
+        with self.codex(self.process(code=1, stdout="")):
+            invoked = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(invoked.get("invocation", {}).get("attempts_started"), 1)
+        self.assertEqual(invoked["invocation"]["transport"], "process")
+        self.assertTrue(json.loads(self.artifact(invoked, "attempt.json"))["invocation"]["started"])
+
     def test_malformed_partial_unknown_and_duplicate_jev_output_fail_without_retry(self):
         valid = self.jev_response()
         invalid = [self.jev_response({"age-42": "asserted"}), self.jev_response(dict(self.labels, unknown="unclear")),
@@ -1024,6 +1044,8 @@ class EvaluationTests(unittest.TestCase):
                 path = Path(temporary) / (provider + ".jsonl")
                 rows = [{**job, "mode": "live", "result": {**results[job["packet_id"]],
                     "model": protocol["providers"][provider]["model"], "actual_model": protocol["providers"][provider]["model"],
+                    "invocation": {"provider": provider, "transport": "http" if provider == "jev" else "process", "attempts_started": 1},
+                    "attempts": [{"invocation": {"provider": provider, "transport": "http" if provider == "jev" else "process", "started": True}}],
                     "timing": {"first_attempt_seconds": 2, "total_seconds": 3}}}
                     for job in jobs if job["provider"] == provider]
                 self.evaluate._jsonl(path, rows)
@@ -1047,6 +1069,27 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(self.evaluate._result(packet, job, protocol, ROOT, {}, {"jev": [row]})["error"]["kind"], "invalid_recorded_origin_or_model")
         row["mode"], row["result"]["packet_hash"] = "live", "wrong"
         self.assertEqual(self.evaluate._result(packet, job, protocol, ROOT, {}, {"jev": [row]})["error"]["kind"], "recorded_packet_hash_mismatch")
+
+    def test_recorded_requires_actual_invocation_and_preserves_provenance(self):
+        for provider, model, transport in (("jev", "jev-1.13.0", "http"), ("codex", "gpt-5.6-sol", "process")):
+            packet = {"id": "p", "hash": "h"}
+            job = {"provider": provider, "packet_id": "p", "phase": "accuracy", "round": 0}
+            protocol = {"execution": {"mode": "recorded"}, "providers": {provider: {"model": model}}}
+            raw = {"packet_hash": "h", "model": model, "actual_model": None, "labels": {}, "timing": {},
+                   "error": {"kind": "missing_credentials"}, "attempts": [{"number": 1}]}
+            row = {**job, "mode": "live", "result": raw}
+            failed = self.evaluate._result(packet, job, protocol, ROOT, {}, {provider: [row]})
+            self.assertEqual(failed["error"]["kind"], "missing_or_invalid_invocation_provenance")
+            raw["invocation"] = {"provider": provider, "transport": transport, "attempts_started": 1}
+            raw["attempts"][0]["invocation"] = {"provider": provider, "transport": transport, "started": False}
+            failed = self.evaluate._result(packet, job, protocol, ROOT, {}, {provider: [row]})
+            self.assertEqual(failed["error"]["kind"], "missing_or_invalid_invocation_provenance")
+            raw["attempts"][0]["invocation"]["started"] = True
+            raw["error"] = {"kind": "timeout"}
+            copied = self.evaluate._result(packet, job, protocol, ROOT, {}, {provider: [row]})
+            self.assertEqual(copied["invocation"], {"provider": provider, "transport": transport, "attempts_started": 1})
+            row["mode"] = "recorded"
+            self.assertEqual(self.evaluate._result(packet, job, protocol, ROOT, {}, {provider: [row]}), copied)
 
     def test_live_reserves_retry_calls_and_metered_spend_before_dispatch(self):
         protocol = json.loads((ROOT / "evals/protocol.json").read_text())
@@ -1150,6 +1193,8 @@ class EvaluationTests(unittest.TestCase):
         jobs += self.evaluate.timing_plan(packets, ["jev"], 42)["jobs"]
         rows = [{**job, "mode": "live", "result": {**results[job["packet_id"]],
                  "model": "jev-1.13.0", "actual_model": "jev-1.13.0",
+                 "invocation": {"provider": "jev", "transport": "http", "attempts_started": 1},
+                 "attempts": [{"invocation": {"provider": "jev", "transport": "http", "started": True}}],
                  "timing": {"first_attempt_seconds": 2, "total_seconds": 3}}} for job in jobs]
         source = Path(temporary) / "source.jsonl"
         protocol["execution"] = {"mode": "recorded", "recorded_results": {"jev": str(source)}}
@@ -1370,7 +1415,9 @@ class APIJobTests(unittest.TestCase):
             path = self.manager.runs / (lane + ".jsonl")
             rows = [{"provider": lane, "packet_id": p["id"], "phase": "accuracy", "round": 0, "mode": "live",
                 "result": {**original[p["id"]], "model": protocol["providers"][lane]["model"], "actual_model": protocol["providers"][lane]["model"],
-                           "attempts": [{"number": 1, "wall_seconds": 2, "error": None, "protocol_failure": False}],
+                           "invocation": {"provider": lane, "transport": "http" if lane == "jev" else "process", "attempts_started": 1},
+                           "attempts": [{"number": 1, "wall_seconds": 2, "error": None, "protocol_failure": False,
+                                         "invocation": {"provider": lane, "transport": "http" if lane == "jev" else "process", "started": True}}],
                            "timing": {"first_attempt_seconds": 2, "total_seconds": 3}}} for p in packets]
             evaluate._jsonl(path, rows)
             recordings[lane] = str(path)
@@ -1388,6 +1435,16 @@ class APIJobTests(unittest.TestCase):
         self.assertEqual(saved["status"], "completed")
         self.assertEqual(saved.get("expected_packet_count"), 6)
         self.assertEqual(saved["lanes"]["codex"]["results"][0]["result"]["timing"], {"first_attempt_seconds": 2, "total_seconds": 3})
+        for lane in ("jev", "codex"):
+            original_rows = evaluate._read_jsonl(recorded / lane / "results.jsonl")
+            no_invocation = copy.deepcopy(original_rows)
+            no_invocation[0]["result"]["actual_model"] = None
+            no_invocation[0]["result"]["attempts"][0]["invocation"]["started"] = False
+            no_invocation[0]["result"]["invocation"]["attempts_started"] = 0
+            evaluate._jsonl(recorded / lane / "results.jsonl", no_invocation)
+            with patch("monitor.app.Thread"), self.subTest(lane=lane), self.assertRaisesRegex(ValueError, "invalid"):
+                self.manager.start_run("showcase", "recorded", "recorded")
+            evaluate._jsonl(recorded / lane / "results.jsonl", original_rows)
         changed = evaluate._read_jsonl(recorded / "codex/results.jsonl")
         changed[0]["result"]["packet_hash"] = "wrong"
         evaluate._jsonl(recorded / "codex/results.jsonl", changed)

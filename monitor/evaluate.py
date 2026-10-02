@@ -308,6 +308,10 @@ def _result(packet, job, protocol, run_dir, budget, recordings):
             return _failure(packet, config, "invalid_recorded_origin_or_model")
         if result.get("packet_hash") != packet["hash"]:
             return _failure(packet, config, "recorded_packet_hash_mismatch")
+        try:
+            models.validate_invocation(result, provider)
+        except ValueError:
+            return _failure(packet, config, "missing_or_invalid_invocation_provenance")
         return result
     calls = 1 + protocol.get("harness_retries", 1)
     if protocol["execution"].get("authorized") is not True:
@@ -326,7 +330,7 @@ def _result(packet, job, protocol, run_dir, budget, recordings):
     result = (models.classify_jev if provider == "jev" else models.classify_codex)(packet,
         {**config, "timeout_seconds": protocol.get("timeout_seconds", 180),
          "harness_retries": protocol.get("harness_retries", 1), "output_dir": str(run_dir / provider / "requests")})
-    budget["calls"] += len(result.get("attempts", [])) or calls
+    budget["calls"] += result.get("invocation", {}).get("attempts_started", 0)
     if provider != "codex":
         cost = cost_summary(provider, [{"result": result}], config)["metered_usd"]
         budget["unknown_cost"] |= cost is None
