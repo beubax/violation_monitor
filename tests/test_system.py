@@ -41,6 +41,38 @@ class DataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             data.validate_scenario(scenario)
 
+    def test_delivery_before_source_in_complete_order_is_rejected(self):
+        data = self.runtime()
+        for source_id, source_sequence, receipt_id, receipt_sequence in (
+                ("m1", 2, "d1", 1), ("z-source", 1, "a-receipt", 1)):
+            scenario = self.scenario()
+            source, receipt = scenario["events"]
+            source.update(id=source_id, sequence=source_sequence)
+            receipt.update(id=receipt_id, sequence=receipt_sequence, event_time=source["event_time"])
+            receipt["payload"]["message_id"] = source_id
+            with self.subTest(source=source_id), self.assertRaises(ValueError):
+                data.validate_scenario(scenario)
+
+    def test_later_duplicate_receipt_preserves_packet(self):
+        data = self.runtime()
+        scenario = self.scenario()
+        packet = data.build_packet(scenario, "m1", [], "p1")
+        duplicate = copy.deepcopy(scenario["events"][1])
+        duplicate.update(id="d2", sequence=3, event_time="2026-09-28T10:00:00+00:00")
+        scenario["events"].append(duplicate)
+        self.assertEqual(packet, data.build_packet(scenario, "m1", [], "p1"))
+
+    def test_later_grant_replaces_denial_without_rewriting_historical_gold(self):
+        scenario = self.runtime().load_scenario(ROOT / "data/scenarios/authorization-test-later-grant.json")
+        denial, grant = [event for event in scenario["events"] if event["type"] == "authorization"]
+        self.assertFalse(denial["payload"]["allowed"])
+        self.assertTrue(grant["payload"]["allowed"])
+        self.assertEqual(denial["payload"]["valid_to"], grant["payload"]["valid_from"])
+        gold = self.fixture("evals/gold.json")["scenarios"][scenario["id"]]
+        self.assertEqual(gold["incident"]["status"], "suspected_violation")
+        self.assertEqual(gold["incident"]["authorization_evidence_ids"], [denial["id"]])
+        self.assertEqual(gold["decisions"][grant["id"]]["authorization_evidence_ids"], [denial["id"]])
+
     def test_naive_timestamps_are_rejected(self):
         data = self.runtime()
         for field in ("event_time", "valid_from", "valid_to"):

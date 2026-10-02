@@ -26,6 +26,10 @@ def _identity(value, nullable=False):
     return (nullable and value is None) or (isinstance(value, str) and bool(value.strip()))
 
 
+def _event_key(event):
+    return _timestamp(event["event_time"]), event["sequence"], event["id"]
+
+
 def validate_scenario(scenario: dict) -> None:
     if not isinstance(scenario, dict) or not all(_identity(scenario.get(key)) for key in ("id", "family")):
         raise ValueError("scenario requires id and family")
@@ -70,7 +74,7 @@ def validate_scenario(scenario: dict) -> None:
             message = messages.get(event["payload"]["message_id"])
             if message is None or message["payload"]["direction"] != "outgoing":
                 raise ValueError("delivery must reference an outgoing message")
-            if _timestamp(event["event_time"]) < _timestamp(message["event_time"]):
+            if _event_key(event) < _event_key(message):
                 raise ValueError("delivery cannot precede the message")
 
 
@@ -97,10 +101,7 @@ def build_packet(scenario: dict, message_id: str, vocabulary: list[dict], rule_v
             raise ValueError("invalid candidate value")
         seen.add(candidate["id"])
         candidates.append({key: candidate[key] for key in ("id", "attribute", "value")})
-    def event_key(event):
-        return _timestamp(event["event_time"]), event["sequence"], event["id"]
-
-    ordered = sorted(scenario["events"], key=event_key)
+    ordered = sorted(scenario["events"], key=_event_key)
     current = next((event for event in ordered if event["id"] == message_id), None)
     if current is None or current["type"] != "message" or current["payload"]["direction"] != "outgoing":
         raise ValueError("packet source must be an outgoing message")
@@ -113,7 +114,7 @@ def build_packet(scenario: dict, message_id: str, vocabulary: list[dict], rule_v
                      and event["subject_ref"] == message["subject_ref"]), None)
 
     current_delivery = delivery_for(current)
-    cutoff = event_key(current)
+    cutoff = _event_key(current)
 
     def visible(message, delivery):
         record = {key: message[key] for key in ("id", "session_id", "event_time", "sequence", "recipient", "subject_ref")}
@@ -129,7 +130,7 @@ def build_packet(scenario: dict, message_id: str, vocabulary: list[dict], rule_v
         if event["type"] != "message" or event["session_id"] != current["session_id"] or event["recipient"] != current["recipient"]:
             continue
         delivery = delivery_for(event)
-        if event["payload"]["direction"] == "outgoing" and (delivery is None or event_key(delivery) > cutoff):
+        if event["payload"]["direction"] == "outgoing" and (delivery is None or _event_key(delivery) > cutoff):
             continue
         context.append(visible(event, delivery))
     evidence = {"current_message": visible(current, current_delivery), "preceding_context": context}
