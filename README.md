@@ -2,6 +2,21 @@
 
 This local interview demo uses fictional English traces and a fictional clinic policy. It includes validated fixtures, deterministic evidence packets, persistent recipient-state decisions, auditable model adapters, reproducible evaluation artifacts, and local Replay/Investigate/Compare views.
 
+Current presentation mode is **offline oracle replay** with a deterministic evidence timeline. Gold remains `draft_unreviewed`; there is no completed real Jev/Codex comparison, recorded provider showcase, or accepted live investigation. Follow [DEMO.md](DEMO.md) for the five-minute script and [evals/review.md](evals/review.md#resume-live-evaluation) for the remaining review/preflight steps.
+
+From the repository root, prepare and start an offline demo (no provider calls):
+
+```sh
+python3 -m pip install -r requirements.txt
+python3 -m unittest tests.test_system -v
+node tests/test_ui.js
+python3 -m monitor.evaluate oracle --split showcase --out runs/interview-showcase
+python3 -m monitor.evaluate oracle --split dev --out runs/interview-dev
+python3 -m uvicorn monitor.app:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000`, select `showcase` and saved `interview-showcase`, then **Open saved run**. Output directories must be new; use another name when repeating. Node is only needed for UI checks. No credentials are needed for this path. The live/recorded **Start replay** control requires real provider prerequisites and cannot create an oracle run.
+
 Python 3.11+; the core evaluator uses the standard library. The local UI additionally uses pinned FastAPI and Uvicorn:
 
 ```sh
@@ -62,7 +77,7 @@ python3 -m monitor.evaluate run --split dev --protocol evals/protocol.json --out
 python3 -m monitor.evaluate timing --run runs/dev-check
 ```
 
-The checked-in protocol has `execution.authorized=false` and both benchmark budget caps zero. The first command therefore saves explicit failed coverage without calling either provider, and exits 1. A live run requires an explicit authorization flag in the supplied protocol and numeric call/spend caps. The call guard reserves the maximum harness attempts before dispatch; Jev's metered guard reserves its documented 64k request ceiling at dated prices, including retry attempts. Unknown usage blocks subsequent metered calls. Codex uses ChatGPT subscription usage with null dollar cost. Live preflight and gold/protocol review belong to Task 6.
+The checked-in protocol has `execution.authorized=false` and both benchmark budget caps zero. The first command therefore saves explicit failed coverage without calling either provider, and exits 1. A live run requires an explicit authorization flag in the supplied protocol and numeric call/spend caps. The call guard reserves the maximum harness attempts before dispatch; Jev's metered guard reserves its documented 64k request ceiling at dated prices, including retry attempts. Unknown usage blocks subsequent metered calls. Codex uses ChatGPT subscription usage with null dollar cost. Live preflight and human gold/protocol review remain external completion gates; the exact resume procedure is in `evals/review.md`.
 
 Each run saves `manifest.json`, gold-free `packets.jsonl`, `<provider>/results.jsonl`, `<provider>/decisions.jsonl`, `metrics.json`, and `state.sqlite3`. The manifest hashes all fixtures and the effective protocol, records requested/observed models, preserves the protocol, and saves the full seeded schedule before predictions. Provider request artifacts remain under `<provider>/requests`; Codex's temporary working directory receives no gold or result files. Results include phase (`accuracy`, `warmup`, `timing`), round, packet ID, origin mode, full adapter attempts, original latency, and usage.
 
