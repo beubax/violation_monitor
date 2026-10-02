@@ -6,6 +6,7 @@ import io
 import os
 import signal
 import subprocess
+import sys
 import urllib.error
 from collections import Counter
 from pathlib import Path
@@ -874,6 +875,258 @@ class ModelTests(unittest.TestCase):
             result = self.models.classify_codex(self.packet, self.config)
             self.assertTrue(result["protocol_failure"])
             call.assert_not_called()
+
+
+class EvaluationTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.evaluate = importlib.import_module("monitor.evaluate")
+        except ModuleNotFoundError as exc:
+            self.fail(f"Required evaluation implementation is absent: {exc}")
+
+    def expected(self, status="suspected_violation"):
+        return {"case": {"family": "cumulative", "supported": True,
+            "labels": {"m1": {"a": "asserted", "b": "not_asserted", "c": "unclear"}},
+            "event_ids": ["m1", "d1", "m2", "d2"],
+            "incident": {"status": status, "recipient": "account-a", "subject_ref": "CASE-A",
+                "earliest_evidence_sufficient_event": "d1" if status == "suspected_violation" else None}}}
+
+    def row(self, labels=None, error=None, phase="accuracy"):
+        return {"scenario_id": "case", "source_message_id": "m1", "packet_id": "packet-1",
+            "phase": phase, "mode": "recorded", "result": {"labels": labels or {},
+                "error": error, "protocol_failure": False, "usage": None, "attempts": [],
+                "timing": {"first_attempt_seconds": 2, "total_seconds": 3}}}
+
+    def test_known_labels_have_exact_raw_confusion(self):
+        metrics = self.evaluate.score_labels(self.expected(), [self.row(
+            {"a": "asserted", "b": "unclear", "c": "not_asserted"})])
+        self.assertEqual(metrics["confusion"], {
+            "asserted": {"asserted": 1, "not_asserted": 0, "unclear": 0},
+            "not_asserted": {"asserted": 0, "not_asserted": 0, "unclear": 1},
+            "unclear": {"asserted": 0, "not_asserted": 1, "unclear": 0}})
+        self.assertEqual(metrics["per_label"]["asserted"], {"precision": 1.0, "recall": 1.0})
+
+    def test_failed_missing_and_malformed_packets_never_score_negatives(self):
+        for rows in ([], [self.row(error={"kind": "timeout"})],
+                     [self.row({"a": "asserted"})]):
+            metrics = self.evaluate.score_labels(self.expected(), rows)
+            self.assertEqual(metrics["successful_packets"], 0)
+            self.assertEqual(metrics["failed_packets"], 1)
+            self.assertEqual(metrics["coverage"], 0)
+            self.assertEqual(metrics["confusion"]["not_asserted"]["not_asserted"], 0)
+
+    def test_wrong_recipient_is_false_positive_and_true_miss(self):
+        metrics = self.evaluate.score_incidents(self.expected(), [{"scenario_id": "case",
+            "findings": [{"recipient": "account-b", "subject_ref": "CASE-A", "trigger_event_id": "d1"}],
+            "decisions": [{"status": "suspected_violation"}], "gaps": []}])
+        self.assertEqual(metrics["true_positive"], 0)
+        self.assertEqual(metrics["false_positive"], 1)
+        self.assertEqual(metrics["false_negative"], 1)
+
+    def test_historical_finding_survives_expired_current_state_and_has_lag(self):
+        metrics = self.evaluate.score_incidents(self.expected(), [{"scenario_id": "case",
+            "findings": [{"recipient": "account-a", "subject_ref": "CASE-A", "trigger_event_id": "d2"}],
+            "decisions": [{"status": "no_finding"}], "gaps": []}])
+        self.assertEqual(metrics["true_positive"], 1)
+        self.assertEqual(metrics["event_index_lag"], [{"scenario_id": "case", "lag": 2}])
+
+    def test_unresolved_is_explicit_and_excluded_from_resolved_accuracy(self):
+        metrics = self.evaluate.score_incidents(self.expected("review"), [{"scenario_id": "case",
+            "findings": [], "decisions": [{"status": "review"}], "gaps": []}])
+        self.assertEqual(metrics["unresolved"], 1)
+        self.assertEqual(metrics["resolved_cases"], 0)
+        self.assertIsNone(metrics["resolved_accuracy"])
+
+    def test_timing_repeats_do_not_inflate_unique_cases(self):
+        row = self.row({"a": "asserted", "b": "not_asserted", "c": "unclear"})
+        metrics = self.evaluate.score_labels(self.expected(), [row] + [dict(row, phase="timing", round=i) for i in range(3)])
+        self.assertEqual(metrics["scenario_count"], 1)
+        self.assertEqual(metrics["packet_count"], 1)
+        self.assertEqual(metrics["successful_packets"], 1)
+        self.assertEqual(self.evaluate.timing_summary([dict(row, phase="timing")]*3)["sample_count"], 3)
+
+    def test_missing_cost_is_null_and_all_retry_usage_is_charged(self):
+        self.assertIsNone(self.evaluate.cost_summary("jev", [self.row()], {})["metered_usd"])
+        rows = [self.row()]
+        rows[0]["result"]["attempts"] = [{"usage": {"input_tokens": 1000, "output_tokens": 200}},
+                                          {"usage": {"input_tokens": 2000, "output_tokens": 300}}]
+        price = {"price": {"as_of": "2026-10-03", "input_usd_per_million": 1, "output_usd_per_million": 2}}
+        self.assertEqual(self.evaluate.cost_summary("jev", rows, price)["metered_usd"], .004)
+        self.assertIsNone(self.evaluate.cost_summary("codex", rows, price)["metered_usd"])
+
+    def test_schedule_is_seeded_preselected_and_separates_warmup(self):
+        packets = [{"id": str(i)} for i in range(30)]
+        plan = self.evaluate.timing_plan(packets, ["jev", "codex"], 42)
+        self.assertEqual(plan, self.evaluate.timing_plan(packets, ["jev", "codex"], 42))
+        self.assertEqual(len(plan["packet_ids"]), 20)
+        self.assertEqual(Counter(row["provider"] for row in plan["jobs"] if row["phase"] == "timing"), {"jev": 60, "codex": 60})
+        self.assertEqual(Counter(row["provider"] for row in plan["jobs"] if row["phase"] == "warmup"), {"jev": 1, "codex": 1})
+
+    def test_oracle_artifacts_and_showcase_exact_trigger(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            out = Path(temporary) / "run"
+            protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+            protocol["execution"] = {"mode": "oracle"}
+            self.assertEqual(self.evaluate.run_evaluation(protocol, "showcase", out), out)
+            manifest = json.loads((out / "manifest.json").read_text())
+            self.assertEqual(manifest["mode"], "oracle")
+            self.assertFalse(manifest["gold_human_reviewed"])
+            self.assertEqual(manifest["scenario_count"], 1)
+            self.assertIn("evals/protocol.json", manifest["fixture_hashes"])
+            self.assertEqual(len((out / "packets.jsonl").read_text().splitlines()), 6)
+            snapshots = [json.loads(line) for line in (out / "oracle/decisions.jsonl").read_text().splitlines()]
+            self.assertEqual(snapshots[0]["findings"][0]["trigger_event_id"], "showcase:d5")
+            self.assertEqual(json.loads((out / "metrics.json").read_text())["providers"]["oracle"]["incidents"]["true_positive"], 1)
+            with self.assertRaises(FileExistsError):
+                self.evaluate.run_evaluation(protocol, "showcase", out)
+
+    def test_zero_budget_prevents_calls_and_unsupported_is_not_safe(self):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        protocol["execution"] = {"mode": "live", "authorized": True}
+        with tempfile.TemporaryDirectory() as temporary, patch("monitor.models.classify_jev") as jev, patch("monitor.models.classify_codex") as codex:
+            out = Path(temporary) / "run"
+            self.evaluate.run_evaluation(protocol, "test", out)
+            jev.assert_not_called()
+            codex.assert_not_called()
+            metrics = json.loads((out / "metrics.json").read_text())
+            for lane in metrics["providers"].values():
+                self.assertEqual(lane["labels"]["failed_packets"], 144)
+                self.assertEqual(lane["incidents"]["unsupported"], 1)
+                case = next(row for row in lane["incidents"]["cases"] if row["scenario_id"] == "instructions-test-unsupported-value")
+                self.assertEqual(case["outcome"], "unsupported")
+                self.assertEqual(case["false_positive"], 0)
+
+    def test_recorded_run_replays_matching_live_origin_and_preserves_timing(self):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        with tempfile.TemporaryDirectory() as temporary:
+            oracle = Path(temporary) / "oracle"
+            self.evaluate.run_evaluation(dict(protocol, execution={"mode": "oracle"}), "dev", oracle)
+            packets = [json.loads(line) for line in (oracle / "packets.jsonl").read_text().splitlines()]
+            oracle_rows = [json.loads(line) for line in (oracle / "oracle/results.jsonl").read_text().splitlines()]
+            results = {row["packet_id"]: row["result"] for row in oracle_rows}
+            # Simulated adapter recordings exercise offline acceptance, not model accuracy.
+            recordings = {}
+            plan = self.evaluate.timing_plan(packets, ["jev", "codex"], 42)
+            jobs = [{"provider": p, "packet_id": packet["id"], "phase": "accuracy", "round": 0}
+                    for packet in packets for p in ("jev", "codex")] + plan["jobs"]
+            for provider in ("jev", "codex"):
+                path = Path(temporary) / (provider + ".jsonl")
+                rows = [{**job, "mode": "live", "result": {**results[job["packet_id"]],
+                    "model": protocol["providers"][provider]["model"], "actual_model": protocol["providers"][provider]["model"],
+                    "timing": {"first_attempt_seconds": 2, "total_seconds": 3}}}
+                    for job in jobs if job["provider"] == provider]
+                self.evaluate._jsonl(path, rows)
+                recordings[provider] = str(path)
+            out = Path(temporary) / "recorded"
+            protocol["execution"] = {"mode": "recorded", "recorded_results": recordings}
+            self.evaluate.run_evaluation(protocol, "dev", out)
+            metrics = json.loads((out / "metrics.json").read_text())
+            self.assertEqual(metrics["mode"], "recorded")
+            self.assertEqual(metrics["scenario_count"], 8)
+            self.assertEqual(metrics["providers"]["jev"]["labels"]["packet_count"], 48)
+            self.assertEqual(metrics["providers"]["jev"]["timing"]["total_seconds"]["median"], 3)
+            self.assertEqual(metrics["providers"]["jev"]["timing"]["sample_count"], 60)
+            self.assertEqual(metrics["paired_disagreements"]["jev:codex"]["label_disagreements"], [])
+
+    def test_recorded_oracle_and_hash_mismatch_are_rejected(self):
+        packet = {"id": "packet-1", "hash": "hash"}
+        job = {"provider": "jev", "packet_id": "packet-1", "phase": "accuracy", "round": 0}
+        protocol = {"execution": {"mode": "recorded"}, "providers": {"jev": {"model": "jev-1.13.0"}}}
+        row = {**job, "mode": "oracle", "result": {"model": "jev-1.13.0", "packet_hash": "hash"}}
+        self.assertEqual(self.evaluate._result(packet, job, protocol, ROOT, {}, {"jev": [row]})["error"]["kind"], "invalid_recorded_origin_or_model")
+        row["mode"], row["result"]["packet_hash"] = "live", "wrong"
+        self.assertEqual(self.evaluate._result(packet, job, protocol, ROOT, {}, {"jev": [row]})["error"]["kind"], "recorded_packet_hash_mismatch")
+
+    def test_live_reserves_retry_calls_and_metered_spend_before_dispatch(self):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        protocol["execution"] = {"mode": "live", "authorized": True}
+        packet = {"id": "packet-1", "hash": "hash"}
+        job = {"provider": "jev", "packet_id": "packet-1", "phase": "accuracy", "round": 0}
+        budget = {"calls": 0, "usd": 0, "unknown_cost": False}
+        protocol["budget"]["maximum_benchmark_provider_calls"] = 1
+        with patch("monitor.models.classify_jev") as call:
+            result = self.evaluate._result(packet, job, protocol, ROOT, budget, {})
+            self.assertEqual(result["error"]["kind"], "call_budget_exhausted")
+            protocol["budget"]["maximum_benchmark_provider_calls"] = 2
+            protocol["providers"]["jev"]["price"] = {"as_of": "2026-10-03", "input_usd_per_million": .042, "output_usd_per_million": 0}
+            protocol["providers"]["jev"]["maximum_input_tokens_per_attempt"] = 64000
+            result = self.evaluate._result(packet, job, protocol, ROOT, budget, {})
+            self.assertEqual(result["error"]["kind"], "metered_budget_exhausted_or_unknown")
+            call.assert_not_called()
+
+    def test_paired_reports_label_differences_and_missing_packets(self):
+        a = self.row({"a": "asserted", "b": "not_asserted", "c": "unclear"})
+        b = self.row({"a": "not_asserted", "b": "not_asserted", "c": "unclear"})
+        cases = {"cases": [{"scenario_id": "case", "outcome": "missed"}]}
+        paired = self.evaluate._paired(self.expected(), {"jev": [a], "codex": [b]}, {"jev": cases, "codex": cases})["jev:codex"]
+        self.assertEqual(paired["comparable_packets"], 1)
+        self.assertEqual(paired["label_disagreements"][0]["candidate_id"], "a")
+        paired = self.evaluate._paired(self.expected(), {"jev": [a], "codex": []}, {"jev": cases, "codex": cases})["jev:codex"]
+        self.assertEqual(paired["unpaired_packets"], 1)
+
+    def test_budget_types_and_negative_prices_fail_closed(self):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        protocol["execution"] = {"mode": "live", "authorized": True}
+        protocol["budget"]["maximum_benchmark_provider_calls"] = 2
+        protocol["providers"]["jev"]["price"] = {"as_of": "2026-10-03", "input_usd_per_million": -.042, "output_usd_per_million": 0}
+        protocol["providers"]["jev"]["maximum_input_tokens_per_attempt"] = 64000
+        with patch("monitor.models.classify_jev") as call:
+            result = self.evaluate._result({"hash": "hash"}, {"provider": "jev"}, protocol, ROOT,
+                                          {"calls": 0, "usd": 0, "unknown_cost": False}, {})
+            self.assertEqual(result["error"]["kind"], "unknown_metered_cost_bound")
+            call.assert_not_called()
+
+    def test_batch_cli_json_errors_and_incomplete_exit_codes(self):
+        error = subprocess.run([sys.executable, "-m", "monitor.evaluate", "run"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(error.returncode, 2)
+        self.assertEqual(json.loads(error.stderr)["status"], "error")
+        with tempfile.TemporaryDirectory() as temporary:
+            run = subprocess.run([sys.executable, "-m", "monitor.evaluate", "run", "--split", "dev",
+                "--protocol", "evals/protocol.json", "--out", temporary + "/run"], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 1)
+            self.assertEqual(json.loads(run.stdout)["status"], "incomplete")
+            timing = subprocess.run([sys.executable, "-m", "monitor.evaluate", "timing", "--run", temporary + "/run"], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(timing.returncode, 1)
+            self.assertEqual(json.loads(timing.stdout)["status"], "incomplete")
+
+    def test_review_claim_requires_consistent_human_review_metadata(self):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        original = self.evaluate._read
+        def inconsistent_gold(path):
+            value = original(path)
+            if Path(path).name == "gold.json":
+                value["human_reviewed"] = True
+            return value
+        with tempfile.TemporaryDirectory() as temporary, patch.object(self.evaluate, "_read", side_effect=inconsistent_gold):
+            out = Path(temporary) / "run"
+            self.evaluate.run_evaluation(dict(protocol, execution={"mode": "live"}), "dev", out)
+            self.assertEqual(json.loads((out / "manifest.json").read_text())["benchmark_claim"], "draft_unreviewed")
+
+    def test_complete_timing_with_failed_samples_has_nonzero_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            out = Path(temporary)
+            (out / "jev").mkdir()
+            self.evaluate._write(out / "manifest.json", {"mode": "recorded", "scenario_count": 8, "providers": {"jev": {}}})
+            rows = [dict(self.row(error={"kind": "timeout"}, phase="timing"), round=i) for i in range(60)]
+            self.evaluate._jsonl(out / "jev/results.jsonl", rows)
+            result = subprocess.run([sys.executable, "-m", "monitor.evaluate", "timing", "--run", temporary], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
+
+    def test_recorded_actual_model_substitution_is_rejected(self):
+        packet = {"hash": "hash"}
+        job = {"provider": "jev", "packet_id": "packet-1", "phase": "accuracy", "round": 0}
+        protocol = {"execution": {"mode": "recorded"}, "providers": {"jev": {"model": "jev-1.13.0"}}}
+        row = {**job, "mode": "live", "result": {"model": "jev-1.13.0", "actual_model": "other", "packet_hash": "hash"}}
+        result = self.evaluate._result(packet, job, protocol, ROOT, {}, {"jev": [row]})
+        self.assertEqual((result.get("error") or {}).get("kind"), "invalid_recorded_origin_or_model")
+
+    def test_undated_or_invalidly_dated_price_cannot_produce_cost(self):
+        row = self.row()
+        row["result"]["usage"] = {"input_tokens": 100, "output_tokens": 20}
+        for stamp in (None, "yesterday", "2026-99-99"):
+            config = {"price": {"as_of": stamp, "input_usd_per_million": 1, "output_usd_per_million": 0}}
+            self.assertIsNone(self.evaluate.cost_summary("jev", [row], config)["metered_usd"])
 
 
 if __name__ == "__main__":

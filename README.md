@@ -1,6 +1,6 @@
 # Synthetic disclosure monitor
 
-This local interview demo uses fictional English traces and a fictional clinic policy. Current slice: validated fixtures, deterministic evidence packets, persistent recipient-state decisions, and auditable model adapters; evaluation and UI follow in later slices.
+This local interview demo uses fictional English traces and a fictional clinic policy. Current slice: validated fixtures, deterministic evidence packets, persistent recipient-state decisions, auditable model adapters, and reproducible evaluation artifacts. UI follows in a later slice.
 
 Python 3.11+ and the standard library are sufficient for this slice:
 
@@ -8,6 +8,7 @@ Python 3.11+ and the standard library are sufficient for this slice:
 python3 -m unittest tests.test_system.DataTests -v
 python3 -m unittest tests.test_system.EngineTests -v
 python3 -m unittest tests.test_system.ModelTests -v
+python3 -m unittest tests.test_system.EvaluationTests -v
 python3 -m unittest discover -v
 ```
 
@@ -21,7 +22,7 @@ Emit a disclosure packet when the first matching receipt is observed, using only
 
 The evidence cap is exactly 8,000 Unicode characters in canonical JSON of `{current_message, preceding_context}` (sorted keys, compact separators, unescaped Unicode). At 8,001 characters `build_packet` raises `ValueError` with `unsupported-context`; it never truncates. Candidate ordering is the supplied vocabulary ordering. SHA-256 covers canonical UTF-8 JSON of every packet field except `hash`.
 
-Gold lives separately in `evals/gold.json` and is **draft/unreviewed**. No model runs informed these labels. Human review and freeze are required before any benchmark claims reviewed results. `evals/review.md` records unresolved interpretations. This slice supplies no benchmark runner and makes no reviewed accuracy claim.
+Gold lives separately in `evals/gold.json` and is **draft/unreviewed**. No model runs informed these labels. Human review and freeze are required before any benchmark claims reviewed results. `evals/review.md` records unresolved interpretations. Evaluation artifacts make no reviewed accuracy claim.
 
 `monitor.engine` exposes `open_store(path)`, `ingest_event(db, run_id, lane, event)`, `apply_result(db, run_id, lane, packet, result, directory)` and `snapshot(db, run_id, lane, scenario_id)`. Ingest events in event-time/sequence/ID order, build a packet from the observed prefix at its first matching receipt, and apply its classifier result. SQLite stores immutable events/results, decisions, and unique findings. Reapplying identical inputs is a no-op; changing content behind an existing event or packet result raises `ValueError`. Each run/scenario/lane/recipient/visible-reference/rule-version has independent derived state. Call `db.close()` when finished.
 
@@ -41,4 +42,31 @@ Codex 0.156.1 runs via an argument list and stdin in a fresh empty temporary dir
 
 `evals/protocol.json` records prompt version/hash, equal three-revision caps, sources and current gaps. Official [TypeSafe HTTP docs](https://docs.typesafe.ai/api.md), [quickstart](https://docs.typesafe.ai/introduction/quickstart.md) and [model list](https://docs.typesafe.ai/models.md) were checked on 2026-10-03. Jev is a typed decision model, not a coding agent; each request batches one Choice per candidate. The API documents a 64k-token request budget, 32k for state plus the longest question, and $0.042 per million input tokens with free output. These are dated reference facts, not measured usage. Installed Codex's live catalog lists `gpt-5.6-sol`, high effort and 272k context; backend version is not exposed in the observed JSONL.
 
-Development preflight is separate from benchmark data under `runs/preflight/task-3`. Jev was not called because `TYPESAFE_API_KEY` is absent. One authenticated Codex development call returned labels and usage but was rejected because CLI configuration warnings appeared as error items; those labels are not benchmark results. The unsupported control was corrected and instruction isolation verified with `codex debug prompt-input` without another model call. A clean live preflight remains unverified. Benchmark call/spend caps are zero until preflight, budget and gold/protocol review; this slice performs no comparison or held-out tuning.
+Development preflight is separate from benchmark data under `runs/preflight/task-3`. Jev was not called because `TYPESAFE_API_KEY` is absent. One authenticated Codex development call returned labels and usage but was rejected because CLI configuration warnings appeared as error items; those labels are not benchmark results. The unsupported control was corrected and instruction isolation verified with `codex debug prompt-input` without another model call. A clean live preflight remains unverified. Benchmark call/spend caps are zero until preflight, budget and gold/protocol review; no model comparison or held-out tuning has occurred.
+
+Evaluation is an offline/reporting boundary in `monitor.evaluate`; it alone loads gold in production code. Run the engineering oracle without provider calls:
+
+```sh
+python3 -m monitor.evaluate oracle --split showcase
+```
+
+The JSON summary names a fresh ignored run directory and the exact persisted trigger `showcase:d5`. Every oracle artifact is labelled `oracle`, its measurements/cost are null, and the showcase is separate from dev/test benchmark case counts. Oracle output verifies deterministic plumbing; it is not model accuracy.
+
+Batch commands use JSON summaries and exit 0 for complete runs, 1 for incomplete coverage/timing, and 2 for invalid arguments/files/protocol. There are no prompts. Existing output directories are refused to preserve prior artifacts.
+
+```sh
+python3 -m monitor.evaluate run --split dev --protocol evals/protocol.json --out runs/dev-check
+python3 -m monitor.evaluate timing --run runs/dev-check
+```
+
+The checked-in protocol has `execution.authorized=false` and both benchmark budget caps zero. The first command therefore saves explicit failed coverage without calling either provider, and exits 1. A live run requires an explicit authorization flag in the supplied protocol and numeric call/spend caps. The call guard reserves the maximum harness attempts before dispatch; Jev's metered guard reserves its documented 64k request ceiling at dated prices, including retry attempts. Unknown usage blocks subsequent metered calls. Codex uses ChatGPT subscription usage with null dollar cost. Live preflight and gold/protocol review belong to Task 6.
+
+Each run saves `manifest.json`, gold-free `packets.jsonl`, `<provider>/results.jsonl`, `<provider>/decisions.jsonl`, `metrics.json`, and `state.sqlite3`. The manifest hashes all fixtures and the effective protocol, records requested/observed models, preserves the protocol, and saves the full seeded schedule before predictions. Provider request artifacts remain under `<provider>/requests`; Codex's temporary working directory receives no gold or result files. Results include phase (`accuracy`, `warmup`, `timing`), round, packet ID, origin mode, full adapter attempts, original latency, and usage.
+
+Accuracy uses one result per unique message, a three-label raw confusion matrix, per-label precision/recall, failure/coverage counts, historical incident outcomes by family, recipient/reference matching, event-index lag, and paired lane disagreements. Wrong-recipient findings are false positives and leave the true incident missed. Missing/failed/unsupported packets never become correct negatives. Manifest-declared unsupported vocabulary (including lupus) is an explicit unsupported case, even if the bounded engine reports no finding. Review/insufficient-evidence cases remain unresolved and are excluded from resolved-case accuracy. Scenario counts are prominent because candidate questions are correlated; no significance claims are made. Findings come from persisted history, so expiration does not erase a detection.
+
+The seeded timing subset contains 20 packet IDs chosen before outcomes, three rounds, and one separate warm-up per provider; calls are interleaved sequentially with concurrency one per provider. Warm-up runs after accuracy, before measured timing rounds. The six-message showcase has only six available IDs and does not execute timing. `timing --run` reports saved samples, nearest-rank p95, median, first-attempt and total retry latency; it never performs calls. Failed attempts with observed latency remain labelled in the samples, absent measurements remain null, and CLI overhead is included without guessed subtraction. Repeats do not add unique cases.
+
+For offline reproduction, supply a protocol with `execution.mode="recorded"` and `execution.recorded_results` mapping `jev`/`codex` to their existing `results.jsonl` files, then run the same batch command into a new directory. Recordings are matched by packet ID/phase/round and packet hash, retain requested/actual model details and original timing/usage, and their source files are hashed. Oracle-origin, substituted-model, missing and mismatched recordings remain failures. This verifies recorded plumbing without pretending that synthetic test recordings are measured model results.
+
+`score_labels(expected, results)` and `score_incidents(expected, decisions)` accept a scenario-ID keyed expected mapping containing each scenario's `labels`, `incident`, `family`, manifest `supported` state, and ordered `event_ids`. Label rows are the saved result envelopes; incident rows are the saved engine snapshots with historical `findings`. `run_evaluation(protocol, split, Path)` writes a fresh run and returns its path. The `run` command supports only dev/test; `oracle` can also inspect those splits for engineering checks.

@@ -9,6 +9,17 @@
   "retry_backoff_seconds": 1,
   "internal_retries": null,
   "concurrency_per_provider": 1,
+  "execution": {"mode": "live", "authorized": false, "recorded_results": {}},
+  "timing": {
+    "seed": 42,
+    "packet_count": 20,
+    "measured_rounds": 3,
+    "warmup_packets_per_provider": 1,
+    "selection": "Seeded sample from packet IDs before outcomes; included unsupported packets remain visible gaps",
+    "ordering": "Seeded packet order and provider interleaving; sequential calls",
+    "percentile": "nearest_rank",
+    "cli_overhead_subtraction": false
+  },
   "prompt_revision_cap_per_model": 3,
   "shared_instructions_sha256": "17c34cf0778289baf3ef5218e9f31dce48dbe78ef9d1afbcde97f30d6dee80fb",
   "providers": {
@@ -25,6 +36,8 @@
       "documented_context_tokens": {"request": 64000, "state_plus_longest_question": 32000},
       "documented_price_usd_per_million_input_tokens": 0.042,
       "documented_price_usd_per_million_output_tokens": 0,
+      "price": {"as_of": "2026-10-03", "input_usd_per_million": 0.042, "output_usd_per_million": 0},
+      "maximum_input_tokens_per_attempt": 64000,
       "preflight": {"status": "not_run_missing_credentials", "live_calls": 0, "usage": null},
       "sources": [
         "https://docs.typesafe.ai/introduction/coding-agents",
