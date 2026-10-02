@@ -171,7 +171,7 @@ def _codex_overrides():
     return overrides
 
 
-def _codex_labels(stdout, packet, attempt, allow_incomplete=False):
+def _codex_response(stdout, attempt, allow_incomplete=False, validate_response=None):
     events, malformed = [], False
     for line in stdout.splitlines():
         if line.strip():
@@ -213,13 +213,23 @@ def _codex_labels(stdout, packet, attempt, allow_incomplete=False):
     if len(messages) != 1 or not isinstance(messages[0], str):
         raise ValueError("incomplete or ambiguous Codex final response")
     response = _json(messages[0])
-    if not isinstance(response, dict) or set(response) != {"labels"}:
-        raise ValueError("malformed Codex label envelope")
-    validate_labels(packet, response["labels"])
+    if validate_response is not None:
+        validate_response(response)
     if completed != 1:
         if allow_incomplete and completed == 0:
             return None
         raise ValueError("incomplete or ambiguous Codex final response")
+    return response
+
+
+def _codex_labels(stdout, packet, attempt, allow_incomplete=False):
+    def validate(response):
+        if not isinstance(response, dict) or set(response) != {"labels"}:
+            raise ValueError("malformed Codex label envelope")
+        validate_labels(packet, response["labels"])
+    response = _codex_response(stdout, attempt, allow_incomplete, validate)
+    if response is None:
+        return None
     return response["labels"]
 
 

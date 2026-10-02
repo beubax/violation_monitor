@@ -1,4 +1,5 @@
 import copy
+import asyncio
 import hashlib
 import importlib
 import json
@@ -814,6 +815,16 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(len(result["attempts"]), 2)
         self.assertFalse(result["protocol_failure"])
 
+    def test_codex_timeout_invalid_final_labels_still_forbid_retry(self):
+        failed = self.process()
+        partial = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": '{"labels":{"unknown":"asserted"}}'}})
+        failed.communicate.side_effect = [subprocess.TimeoutExpired("codex", 180), (partial, "")]
+        with self.codex() as launch, patch("monitor.models.os.killpg"), patch("monitor.models.time.sleep"):
+            launch.side_effect = [failed, self.process()]
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertTrue(result["protocol_failure"])
+        self.assertEqual(len(result["attempts"]), 1)
+
     def test_jev_rejects_undocumented_response_answer_and_usage_fields(self):
         for location in ("response", "answer", "usage"):
             response = self.jev_response()
@@ -1245,6 +1256,180 @@ class EvaluationTests(unittest.TestCase):
                 result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 1, corruption)
                 self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
+
+
+class InvestigationTests(unittest.TestCase):
+    setUp = EngineTests.setUp
+    scenario = EngineTests.scenario
+    result = EngineTests.result
+    replay = EngineTests.replay
+
+    def module(self):
+        try:
+            return importlib.import_module("monitor.investigate")
+        except ModuleNotFoundError:
+            self.fail("scoped investigation implementation is missing")
+
+    def packet(self):
+        _, state = self.replay(self.scenario("authorization-test-later-grant"))
+        return self.module().build_investigation_packet(self.db, state["findings"][0]["id"])
+
+    def test_packet_preserves_original_and_contrary_evidence(self):
+        packet = self.packet()
+        authorization = [s["record"] for s in packet["sources"] if s["kind"] == "event" and s["record"]["type"] == "authorization"]
+        self.assertEqual({e["payload"]["allowed"] for e in authorization}, {False, True})
+        self.assertTrue(any(s["kind"] == "directory" for s in packet["sources"]))
+        self.assertEqual({e["scenario_id"] for e in packet["events"]}, {"authorization-test-later-grant"})
+        with self.assertRaises(ValueError):
+            self.module().build_investigation_packet(self.db, "unknown")
+
+    def test_invalid_and_cross_scenario_citations_are_rejected(self):
+        module = self.module()
+        for report in ({"source_ids": ["other:m1"]}, {"timeline": [{"source_ids": ["missing"]}]}, {"source_ids": "m1"}):
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                module.validate_citations(report, {"local:m1"})
+
+    def test_disagreement_and_failures_leave_detector_unchanged(self):
+        packet = self.packet()
+        before = list(self.db.iterdump())
+        report = {"assessment": "contradicted", "summary": "Later permission changes the interpretation.",
+                  "timeline": [{"summary": "Original source", "source_ids": [packet["sources"][0]["id"]]}],
+                  "source_ids": [packet["sources"][0]["id"]], "authorization": "Granted later", "gaps": [],
+                  "proposed_intervention": "Review rather than confirm"}
+        with patch("monitor.investigate._model_report", return_value=report):
+            result = self.module().investigate(packet, {"authorized": True, "maximum_calls": 1})
+        self.assertEqual(result["report"]["assessment"], "contradicted")
+        with patch("monitor.investigate._model_report", side_effect=ValueError("provider failed")):
+            failed = self.module().investigate(packet, {"authorized": True, "maximum_calls": 1})
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["timeline"]["label"], "Deterministic evidence timeline")
+        self.assertEqual(list(self.db.iterdump()), before)
+        denied = self.module().investigate(packet, {})
+        self.assertEqual(denied["status"], "disabled")
+        packet["events"][0]["payload"]["text"] = "x" * 32001
+        self.assertEqual(self.module().investigate(packet, {})["status"], "unsupported-context")
+
+    def test_report_adapter_rejects_tools_and_invalid_citations(self):
+        module, packet = self.module(), self.packet()
+        report = {"assessment": "unsupported", "summary": "No conclusion", "timeline": [], "source_ids": ["other:m1"],
+                  "authorization": "Uncertain", "gaps": [], "proposed_intervention": "Review"}
+        process = Mock(returncode=0)
+        stream = [json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(report)}}),
+                  json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}})]
+        with tempfile.TemporaryDirectory() as temporary, patch("monitor.investigate.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "codex-cli 0.156.1", "")), patch("monitor.investigate.subprocess.Popen", return_value=process) as launch:
+            config = {"authorized": True, "maximum_calls": 1, "output_dir": temporary}
+            process.communicate.return_value = ("\n".join(stream), "")
+            result = module.investigate(packet, config)
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("citation", result["error"])
+            args, kwargs = launch.call_args
+            self.assertIn("--ignore-rules", args[0])
+            self.assertIn('forced_login_method="chatgpt"', args[0])
+            self.assertEqual(args[0][args[0].index("--sandbox") + 1], "read-only")
+            self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+            process.communicate.return_value = ("\n".join([json.dumps({"type": "item.started", "item": {"type": "command_execution"}})] + stream), "")
+            self.assertIn("tool activity", module.investigate(packet, config)["error"])
+
+
+class APIJobTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        try:
+            self.module = importlib.import_module("monitor.app")
+        except ModuleNotFoundError:
+            self.fail("API job manager is missing")
+        self.manager = self.module.JobManager(Path(self.temporary.name), ROOT)
+
+    def test_unknown_missing_recording_and_disabled_live_are_errors(self):
+        for sid, mode, message in (("missing", "recorded", "unknown"), ("showcase", "recorded", "recorded"), ("showcase", "live", "disabled")):
+            with self.subTest(sid=sid, mode=mode), self.assertRaisesRegex(ValueError, message):
+                self.manager.start_run(sid, mode)
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            self.manager.get_run("missing")
+
+    def test_one_job_and_restart_marks_interrupted(self):
+        identifier = self.manager.reserve("replay", {"scenario_id": "showcase", "mode": "live"})
+        with self.assertRaisesRegex(ValueError, "active job"):
+            self.manager.reserve("replay", {"scenario_id": "showcase", "mode": "live"})
+        with self.assertRaisesRegex(ValueError, "active job"):
+            self.manager.start_run("showcase", "live")
+        restarted = self.module.JobManager(Path(self.temporary.name), ROOT)
+        self.assertEqual(restarted.get_run(identifier)["status"], "interrupted")
+
+    def test_recorded_replay_preserves_measurements_and_rejects_corruption(self):
+        from monitor import evaluate
+        from threading import Event
+        protocol = evaluate._read(ROOT / "evals/protocol.json")
+        oracle = self.manager.runs / "oracle"
+        evaluate.run_evaluation(dict(protocol, execution={"mode": "oracle"}), "showcase", oracle)
+        packets = evaluate._read_jsonl(oracle / "packets.jsonl")
+        original = {r["packet_id"]: r["result"] for r in evaluate._read_jsonl(oracle / "oracle/results.jsonl")}
+        recordings = {}
+        for lane in ("jev", "codex"):
+            path = self.manager.runs / (lane + ".jsonl")
+            rows = [{"provider": lane, "packet_id": p["id"], "phase": "accuracy", "round": 0, "mode": "live",
+                "result": {**original[p["id"]], "model": protocol["providers"][lane]["model"], "actual_model": protocol["providers"][lane]["model"],
+                           "attempts": [{"number": 1, "wall_seconds": 2, "error": None, "protocol_failure": False}],
+                           "timing": {"first_attempt_seconds": 2, "total_seconds": 3}}} for p in packets]
+            evaluate._jsonl(path, rows)
+            recordings[lane] = str(path)
+        recorded = self.manager.runs / "recorded"
+        evaluate.run_evaluation(dict(protocol, execution={"mode": "recorded", "recorded_results": recordings}), "showcase", recorded)
+        finished = Event()
+        actual_finish = self.manager._finish
+        def finish(*args):
+            actual_finish(*args)
+            finished.set()
+        with patch.object(self.manager, "_finish", side_effect=finish), patch("monitor.models.classify_codex", side_effect=AssertionError("paid call")), patch("monitor.models.classify_jev", side_effect=AssertionError("paid call")):
+            result = self.manager.start_run("showcase", "recorded", "recorded")
+            self.assertTrue(finished.wait(5))
+        saved = self.manager.get_run(result["run_id"])
+        self.assertEqual(saved["status"], "completed")
+        self.assertEqual(saved.get("expected_packet_count"), 6)
+        self.assertEqual(saved["lanes"]["codex"]["results"][0]["result"]["timing"], {"first_attempt_seconds": 2, "total_seconds": 3})
+        changed = evaluate._read_jsonl(recorded / "codex/results.jsonl")
+        changed[0]["result"]["packet_hash"] = "wrong"
+        evaluate._jsonl(recorded / "codex/results.jsonl", changed)
+        with patch("monitor.app.Thread"), self.assertRaisesRegex(ValueError, "invalid"):
+            self.manager.start_run("showcase", "recorded", "recorded")
+        changed[0]["result"]["packet_hash"] = packets[0]["hash"]
+        changed[0]["result"].update(attempts=[], error={"kind": "live_not_authorized"}, labels={})
+        evaluate._jsonl(recorded / "codex/results.jsonl", changed)
+        with patch("monitor.app.Thread"), self.assertRaisesRegex(ValueError, "invalid"):
+            self.manager.start_run("showcase", "recorded", "recorded")
+
+    def test_read_only_endpoints_do_not_start_jobs(self):
+        app = self.module.create_app(self.manager)
+        async def request(method, path, body=None):
+            messages, delivered, done = [], False, asyncio.Event()
+            async def receive():
+                nonlocal delivered
+                if not delivered:
+                    delivered = True
+                    return {"type": "http.request", "body": json.dumps(body).encode() if body else b"", "more_body": False}
+                await done.wait()
+                return {"type": "http.disconnect"}
+            async def send(message):
+                messages.append(message)
+                if message["type"] == "http.response.body" and not message.get("more_body", False):
+                    done.set()
+            await app({"type": "http", "asgi": {"version": "3.0"}, "method": method, "path": path,
+                       "raw_path": path.encode(), "query_string": b"", "root_path": "", "scheme": "http",
+                       "http_version": "1.1", "headers": [(b"content-type", b"application/json")],
+                       "server": ("127.0.0.1", 8000), "client": ("127.0.0.1", 1234)}, receive, send)
+            status = next(m["status"] for m in messages if m["type"] == "http.response.start")
+            content = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.response.body")
+            return status, json.loads(content)
+        self.assertEqual(asyncio.run(request("GET", "/api/scenarios"))[0], 200)
+        self.assertEqual(asyncio.run(request("GET", "/api/benchmarks")), (200, []))
+        for method, path, body, status in (("GET", "/api/runs/unknown", None, 404),
+                ("GET", "/api/benchmarks/unknown", None, 404),
+                ("POST", "/api/runs", {"scenario_id": "showcase", "mode": "recorded"}, 400),
+                ("POST", "/api/findings/unknown/investigate", None, 404),
+                ("GET", "/api/investigations/unknown", None, 404)):
+            with self.subTest(path=path):
+                self.assertEqual(asyncio.run(request(method, path, body))[0], status)
 
 
 if __name__ == "__main__":

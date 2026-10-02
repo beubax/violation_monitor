@@ -1,8 +1,8 @@
 # Synthetic disclosure monitor
 
-This local interview demo uses fictional English traces and a fictional clinic policy. Current slice: validated fixtures, deterministic evidence packets, persistent recipient-state decisions, auditable model adapters, and reproducible evaluation artifacts. UI follows in a later slice.
+This local interview demo uses fictional English traces and a fictional clinic policy. It includes validated fixtures, deterministic evidence packets, persistent recipient-state decisions, auditable model adapters, reproducible evaluation artifacts, and local Replay/Investigate/Compare views.
 
-Python 3.11+ and the standard library are sufficient for this slice:
+Python 3.11+; the core evaluator uses the standard library. The local UI additionally uses pinned FastAPI and Uvicorn:
 
 ```sh
 python3 -m unittest tests.test_system.DataTests -v
@@ -70,3 +70,20 @@ The seeded timing subset contains 20 packet IDs chosen before outcomes, three ro
 For offline reproduction, supply a protocol with `execution.mode="recorded"` and `execution.recorded_results` mapping `jev`/`codex` to their existing `results.jsonl` files, then run the same batch command into a new directory. Recordings are matched by packet ID/phase/round and packet hash, retain requested/actual model details and original timing/usage, and their source files are hashed. Oracle-origin, substituted-model, missing and mismatched recordings remain failures. This verifies recorded plumbing without pretending that synthetic test recordings are measured model results.
 
 `score_labels(expected, results)` and `score_incidents(expected, decisions)` accept a scenario-ID keyed expected mapping containing each scenario's `labels`, `incident`, `family`, manifest `supported` state, and ordered `event_ids`. Label rows are the saved result envelopes; incident rows are the saved engine snapshots with historical `findings`. `run_evaluation(protocol, split, Path)` writes a fresh run and returns its path. The `run` command supports only dev/test; `oracle` can also inspect those splits for engineering checks.
+
+Install and start the local demo with one process/worker:
+
+```sh
+python3 -m pip install -r requirements.txt
+python3 -m uvicorn monitor.app:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000`. FastAPI 0.135.3 and Uvicorn 0.44.0 were locally compatibility checked. There is no frontend build. Replay can inspect a saved oracle or failed evaluation from `runs/<id>` without calls; choose a scenario contained in that saved run. To create fresh oracle artifacts, use the evaluator command above. Play/pause/step/speed affect animation only; displayed latency is the original stored measurement. Unsupported scenarios and unclear/error/pending states stay visibly labelled. Findings are suspected, never confirmed by detector styling.
+
+`POST /api/runs` accepts `{scenario_id, mode}` (`live` or `recorded`) and optionally `benchmark_id` to select a particular existing completed recording. Recorded mode requires both real provider lanes, a finalized manifest/metrics and matching original accuracy results; oracle, absent, duplicate, substituted-model or hash-mismatched recordings fail clearly. Successful recorded replay preserves errors, usage and latency. Live requests enforce the checked-in authorization, successful preflights, and numeric budget guards; they are currently disabled. Two serial lanes are executed sequentially to share the evaluator's reservation guard without a paid budget race.
+
+`GET /api/scenarios`, `GET /api/runs/{id}?scenario_id=<id>`, `GET /api/benchmarks`, and `GET /api/benchmarks/{id}` inspect fixtures, persisted snapshots, and saved manifests/metrics. `POST /api/findings/{id}/investigate` starts an advisory scoped investigation; `GET /api/investigations/{id}` returns its status, packet and report. Unknown IDs are rejected. SQLite `runs/demo.sqlite3` records job status; exactly one replay/investigation job may run at a time. Restart changes running jobs to interrupted and never resumes calls. Refresh only performs GETs. Browser POST origins must be this local server. This is a local single-user prototype, not a public service; do not bind it to external interfaces or start multiple workers.
+
+`monitor.investigate` exposes `build_investigation_packet(db, finding_id)`, `investigate(packet, config)` and `validate_citations(report, allowed_ids)`. A packet contains the entire original scenario (including contrary/later authorization), original directory records with scenario-prefixed citation IDs, and the detector finding/history. It never modifies observations, decisions, findings, or benchmark metrics. Canonical packets above 32,000 Unicode characters return `unsupported-context` without omission. A deterministic evidence timeline remains available when calls are disabled, too large, fail, or violate the report schema. It is labelled as a timeline, never as model analysis.
+
+Codex investigation requires an explicit local POST plus protocol authorization, a successful preflight and a nonzero call cap. It uses pinned `gpt-5.6-sol`/high/ChatGPT login, the existing clean-cwd/read-only/ephemeral/tool-disabled invocation controls and strict JSONL parser, one attempt and no automatic retries. A report has `assessment` (`supported`, `contradicted`, `unsupported`, `unclear`), `summary`, `timeline`, `source_ids`, `authorization`, `gaps`, and `proposed_intervention`. Invalid/cross-scenario citations fail the whole report; an accepted report can disagree with its detector. Citation buttons open the exact original event/directory JSON. All trace and model text is rendered with `textContent`; native controls, visible keyboard focus and textual statuses provide baseline accessibility. No implementation or browser QA calls either provider.

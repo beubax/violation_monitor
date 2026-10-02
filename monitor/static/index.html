@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Disclosure monitor</title><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
+<body>
+<header><p>FICTIONAL CLINIC · LOCAL DEMO</p><h1>Disclosure monitor</h1><p>Evidence accumulates. Permission matters. Findings remain open to challenge.</p></header>
+<nav aria-label="Views"><button data-view="replay" aria-pressed="true">Replay</button><button data-view="investigate" aria-pressed="false">Investigate</button><button data-view="compare" aria-pressed="false">Compare</button></nav>
+<main>
+<p id="notice" role="status" aria-live="polite"></p>
+<section id="replay"><h2>Replay</h2><div class="controls"><label>Scenario <select id="scenario"></select></label><label>Mode <select id="mode"><option value="recorded">Recorded real results</option><option value="live">Live providers</option></select></label><button id="start">Start replay</button></div>
+<div class="controls"><label>Saved run <select id="saved"></select></label><button id="open">Open saved run</button><button id="pause">Play</button><button id="step">Step</button><label>Animation speed <select id="speed"><option value="1000">1×</option><option value="250">4×</option><option value="2000">½×</option></select></label></div>
+<p>Playback controls change animation only. Original provider measurements are preserved. Refresh never starts provider work.</p>
+<p id="run-status"></p><div id="lanes" class="lanes"></div></section>
+<section id="investigate" hidden><h2>Investigate</h2><p>A detector finding is a suspicion. An independent report can disagree; citations open original evidence.</p><label>Finding <select id="finding"></select></label><button id="investigation-start">Request Codex investigation</button><p>Explicit local request only; current protocol disables live calls. The deterministic timeline remains available.</p><label>Saved investigation ID <input id="investigation-id" autocomplete="off"></label><button id="investigation-open">Open investigation</button><div id="report"></div></section>
+<section id="compare" hidden><h2>Compare</h2><label>Benchmark <select id="benchmark"></select></label><button id="compare-open">Open saved metrics</button><p>Saved manifests and metrics only. Oracle data checks engineering plumbing; it is not measured model accuracy.</p><div id="comparison"></div></section>
+<dialog id="source-dialog"><h2>Original source</h2><pre id="source-text"></pre><form method="dialog"><button>Close source</button></form></dialog>
+</main><footer>English synthetic data · bounded vocabulary · single active job · local SQLite</footer>
+</body></html>
