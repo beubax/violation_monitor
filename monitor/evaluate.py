@@ -1,6 +1,7 @@
 """Reproducible evaluation boundary: gold never enters classifier inputs."""
 
 import argparse
+from collections import Counter
 import hashlib
 import itertools
 import json
@@ -40,8 +41,17 @@ def _fraction(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
+def _envelope(result):
+    return (isinstance(result, dict) and isinstance(result.get("labels", {}), dict)
+            and isinstance(result.get("timing", {}), dict)
+            and isinstance(result.get("attempts", []), list)
+            and all(isinstance(attempt, dict) for attempt in result.get("attempts", []))
+            and (result.get("usage") is None or isinstance(result["usage"], dict))
+            and (result.get("error") is None or isinstance(result["error"], dict)))
+
+
 def _valid(result, labels):
-    return (not result.get("error") and not result.get("protocol_failure")
+    return (_envelope(result) and not result.get("error") and not result.get("protocol_failure")
             and isinstance(result.get("labels"), dict) and set(result["labels"]) == set(labels)
             and all(value in LABELS for value in result["labels"].values()))
 
@@ -58,10 +68,11 @@ def score_labels(expected: dict, results: list[dict]) -> dict:
         for mid, labels in case["labels"].items():
             packets += 1
             rows = grouped.get((sid, mid), [])
-            result = rows[0]["result"] if len(rows) == 1 else {}
+            result = rows[0].get("result") if len(rows) == 1 else {}
             if not case.get("supported", True) or not _valid(result, labels):
                 reason = (case.get("unsupported_reason") or "unsupported") if not case.get("supported", True) else (
-                    "duplicate_accuracy_result" if len(rows) > 1 else result.get("error") or "missing_or_invalid_result")
+                    "duplicate_accuracy_result" if len(rows) > 1 else "malformed_result_envelope" if not _envelope(result)
+                    else result.get("error") or "missing_or_invalid_result")
                 failures.append({"scenario_id": sid, "source_message_id": mid, "reason": reason})
                 continue
             success += 1
@@ -94,8 +105,10 @@ def score_incidents(expected: dict, decisions: list[dict]) -> dict:
                        [finding.get("recipient"), finding.get("subject_ref")] ==
                        [expected_incident["recipient"], expected_incident["subject_ref"]]]
             tp, fp, fn = int(bool(matches)), len(findings) - int(bool(matches)), int(positive and not matches)
+            historical_failure = any(not _valid(row.get("result"), case["labels"].get(
+                row.get("packet", {}).get("source_message_id"), {})) for row in state.get("results", []))
             uncertain = (expected_incident["status"] in ("review", "insufficient_evidence") or not state
-                         or state.get("gaps") or state.get("evaluation_failures")
+                         or state.get("gaps") or state.get("evaluation_failures") or historical_failure
                          or (state.get("decisions") and state["decisions"][-1]["status"] in ("review", "insufficient_evidence")))
             if matches:
                 outcome = "detected"
@@ -150,12 +163,45 @@ def timing_plan(packets, providers, seed):
             "rounds": 3, "concurrency_per_provider": 1, "jobs": jobs}
 
 
-def timing_summary(rows):
+def _timing_complete(rows, plan, provider):
+    ids = plan.get("packet_ids", [])
+    jobs = [job for job in plan.get("jobs", []) if job.get("provider") == provider]
+    errors = []
+    def key(row):
+        return row.get("provider"), row.get("packet_id"), row.get("phase"), row.get("round")
+    expected = Counter(key(job) for job in jobs)
+    required = {(provider, pid, "timing", number) for pid in ids for number in (1, 2, 3)}
+    warmup = [(provider, ids[0], "warmup", 0)] if ids else []
+    if (len(ids) != 20 or len(set(ids)) != 20 or plan.get("rounds") != 3
+            or expected != Counter(list(required) + warmup)):
+        errors.append("invalid_or_incomplete_frozen_plan")
+    measured = [row for row in rows if row.get("phase") != "accuracy"]
+    actual = Counter()
+    for row in measured:
+        identity = key(row)
+        if (not all(isinstance(value, str) for value in identity[:3]) or type(identity[3]) is not int):
+            errors.append("invalid_timing_identity")
+            continue
+        actual[identity] += 1
+        result = row.get("result")
+        if (not _envelope(result) or result.get("error") or result.get("protocol_failure")
+                or any(type(result.get("timing", {}).get(field)) not in (int, float)
+                       or not math.isfinite(result["timing"][field]) or result["timing"][field] < 0
+                       for field in ("first_attempt_seconds", "total_seconds"))):
+            errors.append("failed_or_missing_latency")
+    if actual != expected:
+        errors.append("missing_duplicate_or_unexpected_schedule_entries")
+    return not errors, sorted(set(errors))
+
+
+def timing_summary(rows, plan=None, provider=None):
     samples = []
     for row in rows:
         if row.get("phase") != "timing":
             continue
-        result = row["result"]
+        result = row.get("result")
+        if not _envelope(result):
+            result = {"error": {"kind": "malformed_result_envelope"}, "protocol_failure": True}
         timing = result.get("timing", {})
         samples.append({"packet_id": row.get("packet_id"), "round": row.get("round"),
                         "mode": row.get("mode"), "error": result.get("error"),
@@ -171,6 +217,8 @@ def timing_summary(rows):
         summary[field] = {"measured_samples": len(values), "median": statistics.median(values) if values else None,
                           "p95": values[math.ceil(.95 * len(values)) - 1] if values else None,
                           "percentile_method": "nearest_rank"}
+    if plan is not None:
+        summary["complete"], summary["schedule_errors"] = _timing_complete(rows, plan, provider)
     return summary
 
 
@@ -186,7 +234,10 @@ def _valid_price(price):
 def cost_summary(provider, rows, config):
     usages, missing = [], 0
     for row in rows:
-        result = row["result"]
+        result = row.get("result")
+        if not _envelope(result):
+            missing += 1
+            continue
         attempts = result.get("attempts") or [result]
         for attempt in attempts:
             usage = attempt.get("usage")
@@ -239,17 +290,19 @@ def _packets(scenario, entry, vocabulary, rule_version):
 
 
 def _job_key(row):
-    return row["packet_id"], row.get("phase", "accuracy"), row.get("round", 0)
+    return row.get("packet_id"), row.get("phase", "accuracy"), row.get("round", 0)
 
 
 def _result(packet, job, protocol, run_dir, budget, recordings):
     provider, mode = job["provider"], protocol["execution"]["mode"]
     config = protocol["providers"].get(provider, {})
     if mode == "recorded":
-        matches = [row for row in recordings[provider] if _job_key(row) == _job_key(job)]
+        matches = [row for row in recordings[provider] if isinstance(row, dict) and _job_key(row) == _job_key(job)]
         if len(matches) != 1:
             return _failure(packet, config, "missing_or_duplicate_recording")
-        row, result = matches[0], matches[0]["result"]
+        row, result = matches[0], matches[0].get("result")
+        if not _envelope(result):
+            return _failure(packet, config, "malformed_result_envelope")
         if (row.get("mode") not in ("live", "recorded") or result.get("model") != config["model"]
                 or result.get("actual_model") not in (None, config["model"])):
             return _failure(packet, config, "invalid_recorded_origin_or_model")
@@ -400,6 +453,7 @@ def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
     try:
         for provider, rows in lanes.items():
             accuracy = {r["packet_id"]: r["result"] for r in rows if r["phase"] == "accuracy"}
+            labels = score_labels(expected, rows)
             states = []
             for sid, scenario in scenarios.items():
                 source_packets = [p for p in packets if p["scenario_id"] == sid]
@@ -410,13 +464,13 @@ def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
                         packet = at_event[event["id"]]
                         apply_result(db, run_dir.name, provider, packet, accuracy[packet["id"]], directory)
                 state = snapshot(db, run_dir.name, provider, sid)
-                state.update(mode=mode, evaluation_failures=[r for r in packet_failures if r["scenario_id"] == sid])
+                state.update(mode=mode, evaluation_failures=[r for r in packet_failures + labels["failures"] if r["scenario_id"] == sid])
                 states.append(state)
             _jsonl(run_dir / provider / "decisions.jsonl", states)
             incidents = score_incidents(expected, states)
             incident_scores[provider] = incidents
-            metrics["providers"][provider] = {"mode": mode, "labels": score_labels(expected, rows),
-                "incidents": incidents, "timing": timing_summary(rows),
+            metrics["providers"][provider] = {"mode": mode, "labels": labels,
+                "incidents": incidents, "timing": timing_summary(rows, plan, provider),
                 "cost": cost_summary(provider, rows, protocol["providers"].get(provider, {}))}
             manifest["providers"][provider]["actual_models"] = sorted({r["result"]["actual_model"] for r in rows if r["result"].get("actual_model")})
     finally:
@@ -451,11 +505,9 @@ def main(argv=None):
     try:
         if args.command == "timing":
             manifest = _read(args.run / "manifest.json")
-            providers = {p: timing_summary(_read_jsonl(args.run / p / "results.jsonl")) for p in manifest["providers"]}
-            complete = all(summary["total_seconds"]["measured_samples"] == 60
-                           and summary["first_attempt_seconds"]["measured_samples"] == 60
-                           and not any(sample["error"] or sample["protocol_failure"] for sample in summary["samples"])
-                           for summary in providers.values())
+            providers = {p: timing_summary(_read_jsonl(args.run / p / "results.jsonl"), manifest.get("timing_plan", {}), p)
+                         for p in manifest["providers"]}
+            complete = bool(providers) and all(summary["complete"] for summary in providers.values())
             print(canonical_json({"status": "ok" if complete else "incomplete", "mode": manifest["mode"],
                                   "scenario_count": manifest["scenario_count"], "providers": providers}))
             return 0 if complete else 1
@@ -467,9 +519,7 @@ def main(argv=None):
         metrics = _read(out / "metrics.json")
         failed = any(lane["labels"]["failed_packets"] for lane in metrics["providers"].values())
         if metrics["mode"] != "oracle":
-            failed |= any(lane["timing"]["total_seconds"]["measured_samples"] != 60
-                          or any(sample["error"] or sample["protocol_failure"] for sample in lane["timing"]["samples"])
-                          for lane in metrics["providers"].values())
+            failed |= any(not lane["timing"]["complete"] for lane in metrics["providers"].values())
         print(canonical_json({"status": "incomplete" if failed else "ok", "run_dir": str(out.resolve()),
             "mode": metrics["mode"], "split": metrics["split"], "scenario_count": metrics["scenario_count"],
             "gold_review_status": metrics["gold_review_status"], "benchmark_claim": metrics["benchmark_claim"],

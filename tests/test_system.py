@@ -1128,6 +1128,124 @@ class EvaluationTests(unittest.TestCase):
             config = {"price": {"as_of": stamp, "input_usd_per_million": 1, "output_usd_per_million": 0}}
             self.assertIsNone(self.evaluate.cost_summary("jev", [row], config)["metered_usd"])
 
+    def recorded_fixture(self, temporary):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        protocol["providers"] = {"jev": protocol["providers"]["jev"]}
+        oracle = Path(temporary) / "oracle"
+        self.evaluate.run_evaluation(dict(protocol, execution={"mode": "oracle"}), "dev", oracle)
+        packets = [json.loads(line) for line in (oracle / "packets.jsonl").read_text().splitlines()]
+        results = {row["packet_id"]: row["result"] for row in self.evaluate._read_jsonl(oracle / "oracle/results.jsonl")}
+        jobs = [{"provider": "jev", "packet_id": packet["id"], "phase": "accuracy", "round": 0} for packet in packets]
+        jobs += self.evaluate.timing_plan(packets, ["jev"], 42)["jobs"]
+        rows = [{**job, "mode": "live", "result": {**results[job["packet_id"]],
+                 "model": "jev-1.13.0", "actual_model": "jev-1.13.0",
+                 "timing": {"first_attempt_seconds": 2, "total_seconds": 3}}} for job in jobs]
+        source = Path(temporary) / "source.jsonl"
+        protocol["execution"] = {"mode": "recorded", "recorded_results": {"jev": str(source)}}
+        return protocol, source, rows
+
+    def test_expired_historical_accuracy_failure_is_never_correct_negative(self):
+        expected = self.expected("no_finding")
+        state = {"scenario_id": "case", "findings": [], "gaps": [],
+                 "decisions": [{"status": "no_finding"}],
+                 "results": [{"packet": {"source_message_id": "m1"},
+                              "result": self.row(error={"kind": "timeout"})["result"]}]}
+        metrics = self.evaluate.score_incidents(expected, [state])
+        self.assertEqual(metrics["true_negative"], 0)
+        self.assertEqual(metrics["unresolved"], 1)
+        self.assertIsNone(metrics["resolved_accuracy"])
+
+    def test_replay_persists_accuracy_failures_after_engine_gaps_expire(self):
+        original = self.evaluate.load_scenario
+        def distant_first_packet(path):
+            scenario = original(path)
+            if scenario["id"] == "negation-dev":
+                for event in scenario["events"]:
+                    if event["id"] in ("negation-dev:m1", "negation-dev:d1"):
+                        stamp = self.evaluate.datetime.fromisoformat(event["event_time"]) - timedelta(days=10)
+                        event["event_time"] = stamp.isoformat()
+            return scenario
+        with tempfile.TemporaryDirectory() as temporary, patch.object(self.evaluate, "load_scenario", side_effect=distant_first_packet):
+            protocol, source, rows = self.recorded_fixture(temporary)
+            failed = next(row for row in rows if row["phase"] == "accuracy" and row["packet_id"].startswith("negation-dev:negation-dev:m1:"))
+            failed["result"].update(labels={}, error={"kind": "timeout"})
+            self.evaluate._jsonl(source, rows)
+            out = Path(temporary) / "run"
+            self.evaluate.run_evaluation(protocol, "dev", out)
+            state = next(row for row in self.evaluate._read_jsonl(out / "jev/decisions.jsonl") if row["scenario_id"] == "negation-dev")
+            self.assertEqual(state["gaps"], [])
+            self.assertEqual(state["decisions"][-1]["status"], "no_finding")
+            self.assertTrue(state["evaluation_failures"])
+            incident = next(row for row in self.evaluate._read(out / "metrics.json")["providers"]["jev"]["incidents"]["cases"] if row["scenario_id"] == "negation-dev")
+            self.assertEqual(incident["outcome"], "unresolved")
+            self.assertEqual(incident["true_negative"], 0)
+
+    def test_public_score_labels_counts_malformed_envelopes_as_failures(self):
+        for malformed in (None, [], "invalid", {"labels": {}, "timing": None},
+                          {"labels": {}, "attempts": [None]}):
+            row = dict(self.row(), result=malformed)
+            try:
+                metrics = self.evaluate.score_labels(self.expected(), [row])
+            except (AttributeError, TypeError) as exc:
+                self.fail(f"Malformed packet must be scored as failure, not crash: {exc}")
+            self.assertEqual(metrics["failed_packets"], 1)
+            self.assertEqual(metrics["successful_packets"], 0)
+
+    def test_malformed_matched_recording_is_saved_as_packet_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            protocol, source, rows = self.recorded_fixture(temporary)
+            rows[0]["result"] = None
+            self.evaluate._jsonl(source, rows)
+            out = Path(temporary) / "run"
+            try:
+                self.evaluate.run_evaluation(protocol, "dev", out)
+            except (AttributeError, TypeError) as exc:
+                self.fail(f"Matched malformed recording must become an artifact failure: {exc}")
+            metrics = self.evaluate._read(out / "metrics.json")["providers"]["jev"]["labels"]
+            self.assertEqual(metrics["failed_packets"], 1)
+            failure = self.evaluate._read_jsonl(out / "jev/results.jsonl")[0]["result"]
+            self.assertEqual(failure["error"]["kind"], "malformed_result_envelope")
+            self.assertEqual(failure["labels"], {})
+
+    def test_run_requires_first_attempt_as_well_as_total_latency(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            protocol, source, rows = self.recorded_fixture(temporary)
+            for row in rows:
+                if row["phase"] == "timing":
+                    row["result"]["timing"]["first_attempt_seconds"] = None
+            self.evaluate._jsonl(source, rows)
+            path = Path(temporary) / "protocol.json"
+            self.evaluate._write(path, protocol)
+            result = subprocess.run([sys.executable, "-m", "monitor.evaluate", "run", "--split", "dev", "--protocol", str(path), "--out", temporary + "/run"], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
+
+    def test_timing_requires_exact_frozen_keys_and_separate_warmup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            protocol, source, rows = self.recorded_fixture(temporary)
+            self.evaluate._jsonl(source, rows)
+            out = Path(temporary) / "run"
+            self.evaluate.run_evaluation(protocol, "dev", out)
+            saved = self.evaluate._read_jsonl(out / "jev/results.jsonl")
+            command = [sys.executable, "-m", "monitor.evaluate", "timing", "--run", str(out)]
+            baseline = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(baseline.returncode, 0)
+            for corruption in ("duplicate", "missing_warmup", "wrong_round", "wrong_provider"):
+                changed = copy.deepcopy(saved)
+                measured = [row for row in changed if row["phase"] == "timing"]
+                if corruption == "duplicate":
+                    measured[0].update(packet_id=measured[1]["packet_id"], round=measured[1]["round"])
+                elif corruption == "missing_warmup":
+                    changed = [row for row in changed if row["phase"] != "warmup"]
+                elif corruption == "wrong_round":
+                    measured[0]["round"] = 4
+                else:
+                    measured[0]["provider"] = "codex"
+                self.evaluate._jsonl(out / "jev/results.jsonl", changed)
+                result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, corruption)
+                self.assertEqual(json.loads(result.stdout)["status"], "incomplete")
+
 
 if __name__ == "__main__":
     unittest.main()
