@@ -146,6 +146,8 @@ def apply_result(db, run_id: str, lane: str, packet: dict, result: dict, directo
         gaps.append("invalid_labels")
     if result.get("error") or result.get("protocol_failure"):
         gaps.append("classification_failure")
+    if isinstance(result.get("error"), dict) and result["error"].get("kind") == "provider_limit":
+        gaps.append("provider_limit")
     message = packet["current_message"]
     delivery = message.get("delivery")
     if not delivery or not message.get("disclosure_evidence") or message.get("direction") != "outgoing":

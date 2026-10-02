@@ -10,6 +10,8 @@ class Element {
   append(child) { this.children.push(child); }
   replaceChildren() { this.children = []; this.ownText = ""; }
   addEventListener(event, fn) { this.listeners[event] = fn; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   get options() { return this.children; }
 }
 async function harness(storage = {}) {
@@ -36,6 +38,51 @@ function fixture(id = "one", status = "completed", scenario = "showcase") {
 function report(id, status = "completed") { return {id,status,packet:{sources:[],events:[]},report:null}; }
 async function check(name, test) { try { await test(); console.log("PASS", name); } catch (error) { console.error("FAIL", name, error.message); process.exitCode = 1; } }
 (async () => {
+  await check("findings and their history cannot reveal future frames", async () => {
+    const h = await harness(); h.context.fixture = fixture();
+    const lane = h.context.fixture.lanes.oracle;
+    lane.events.push({...lane.events[0], id:"a:d2", event_time:"2026-10-02T00:00:00Z", text:"FUTURE_SECRET"});
+    lane.results[0].packet.hash = "h1";
+    lane.results.push({packet:{hash:"h2",current_message:{delivery:lane.events[1]}},result:{labels:{},timing:{}}});
+    lane.decisions.push({...lane.decisions[0]});
+    lane.findings.push({id:"finding-1",lane:"oracle",recipient:"account-a",subject_ref:"CASE-A",trigger_event_id:"a:d1",
+      evidence_ids:["a:d1","a:d2"],history:[{packet_hash:"h1",decision:{evidence_ids:["a:d1"]}},
+        {packet_hash:"h2",decision:{evidence_ids:["a:d1","a:d2"],note:"FUTURE_HISTORY"}}]});
+    h.execute("run=fixture; frame=0; renderReplay()");
+    assert.equal(h.elements.get("finding").options.length, 0);
+    assert.equal(h.elements.get("finding").value, "");
+    assert.doesNotMatch(h.elements.get("lanes").textContent, /finding-1|FUTURE/);
+    assert.equal(h.execute("sources.size"), 0);
+    h.execute("frame=1; renderReplay()");
+    assert.equal(h.elements.get("finding").options.length, 1);
+    assert.doesNotMatch(h.elements.get("lanes").textContent, /a:d2|h2|FUTURE/);
+    assert.equal(h.execute('sources.has("a:d2")'), false);
+    h.execute("frame=2; renderReplay()");
+    assert.match(h.elements.get("lanes").textContent, /FUTURE_HISTORY/);
+    h.execute('showSource("a:d2", sources)');
+    h.elements.get("pause").listeners.click();
+    assert.equal(h.execute("frame"), 0);
+    assert.equal(h.elements.get("finding").options.length, 0);
+    assert.equal(h.elements.get("source-dialog").open, false);
+    h.elements.get("finding").value = "finding-1";
+    h.execute("frame=0; renderReplay()");
+    assert.equal(h.elements.get("finding").value, "");
+  });
+  await check("compare disagreements open exact scenario and message evidence as safe text", async () => {
+    const h = await harness();
+    const saved = {id:"bench",manifest:{mode:"recorded",scenario_count:24,benchmark_claim:"draft"},metrics:{providers:{},
+      paired_disagreements:{"jev:codex":{label_disagreements:[{scenario_id:"scenario-a",source_message_id:"message-a",candidate_id:"age-42",jev:"asserted",codex:"unclear",expected:"asserted"}],incident_disagreements:[]}}}};
+    h.context.respond = path => path.startsWith("/api/benchmarks/") ? saved : {lanes:{jev:{events:[{id:"message-a",text:"<img src=x onerror=alert(1)>"}]}}};
+    h.elements.get("benchmark").value = "bench";
+    await h.execute("compare()");
+    const descendants = element => [element, ...element.children.flatMap(descendants)];
+    const button = descendants(h.elements.get("comparison")).find(e => e.tagName === "button" && e.textContent.includes("message-a"));
+    assert(button, "Disagreement must have a clickable evidence entry");
+    await button.listeners.click();
+    assert.equal(h.requests.at(-1), "/api/runs/bench?scenario_id=scenario-a");
+    assert.match(h.elements.get("source-text").textContent, /<img src=x onerror=alert\(1\)>/);
+    assert.equal(h.elements.get("source-dialog").open, true);
+  });
   await check("frame identity cannot borrow another scope decision", async () => {
     const h = await harness(); h.context.fixture = fixture();
     h.context.fixture.lanes.oracle.events.push({id:"b:m1",recipient:"account-b",subject_ref:"CASE-B",event_time:"2026-10-01T00:00:02Z"});

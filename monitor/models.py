@@ -39,6 +39,18 @@ CODEX_DISABLED_FEATURES = (
 )
 
 
+class ProviderLimitError(ValueError):
+    """Recognizable provider/account exhaustion, never a retryable protocol warning."""
+
+
+def _provider_limit(value):
+    text = canonical_json(value).lower()
+    return any(marker in text for marker in (
+        "usage_limit_reached", "rate_limit_exceeded", "insufficient_quota", "quota_exceeded",
+        "account_limit_exceeded", "hit your usage limit", "usage limit reached", "rate limit reached",
+        "rate limit exceeded", "exceeded your current quota", "too many requests"))
+
+
 def validate_labels(packet: dict, labels: dict) -> None:
     candidates = packet.get("candidates")
     if not isinstance(candidates, list):
@@ -132,6 +144,27 @@ def _usage(value):
     return value
 
 
+def _model_packet(packet):
+    """Alias routing IDs at the shared model boundary; retain originals in artifacts."""
+    aliases = {}
+    def visit(value, key=""):
+        if key == "candidates":
+            return value
+        if isinstance(value, dict):
+            return {k: visit(v, k) for k, v in value.items() if k != "hash"}
+        if isinstance(value, list):
+            return [visit(v) for v in value]
+        if isinstance(value, str) and (key == "id" or key.endswith("_id")):
+            alias = "id_" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+            aliases[alias] = value
+            return alias
+        return value
+    visible = visit(packet)
+    visible["hash"] = hashlib.sha256(canonical_json(visible).encode("utf-8")).hexdigest()
+    return visible, {"version": 1, "original_packet_hash": packet["hash"],
+                     "model_packet_hash": visible["hash"], "aliases": aliases}
+
+
 def _jev_attempt(packet, config, attempt, directory):
     key = os.environ.get("TYPESAFE_API_KEY")
     if not key:
@@ -210,6 +243,15 @@ def _codex_response(stdout, attempt, allow_incomplete=False, validate_response=N
                 attempt["actual_model"] = event["model"]
             if event.get("type") == "turn.completed" and isinstance(event.get("usage"), dict):
                 attempt["usage"] = event["usage"]
+    for event in events:
+        if isinstance(event, dict) and (event.get("type") in ("error", "turn.failed")
+                or (event.get("type") in ("item.started", "item.updated", "item.completed")
+                    and isinstance(event.get("item"), dict) and event["item"].get("type") == "error")) and _provider_limit(event):
+            attempt["protocol_failure"] = attempt.get("protocol_failure", False) or malformed or any(
+                isinstance(other, dict) and other.get("type") in ("item.started", "item.updated", "item.completed")
+                and (not isinstance(other.get("item"), dict)
+                     or other["item"].get("type") not in ("agent_message", "reasoning", "error")) for other in events)
+            raise ProviderLimitError(_redact(canonical_json(event)))
     if malformed:
         raise ValueError("malformed Codex JSONL")
     messages, completed = [], 0
@@ -302,11 +344,15 @@ def _codex_attempt(packet, config, attempt, directory):
         if attempt["error"]:
             try:
                 _codex_labels(stdout, packet, attempt, allow_incomplete=True)
+            except ProviderLimitError as exc:
+                _error(attempt, "provider_limit", str(exc))
             except ValueError:
                 attempt["protocol_failure"] = True
             return
         # Reject tools even when the process itself failed; never accept partial labels.
         if process.returncode != 0 and not stdout.strip():
+            if _provider_limit(stderr):
+                raise ProviderLimitError(_redact(stderr))
             _error(attempt, "process_error", f"Codex exited with status {process.returncode}")
             return
         labels = _codex_labels(stdout, packet, attempt)
@@ -350,7 +396,10 @@ def _classify(packet, config, provider):
                 raise ValueError("unsupported authentication mode")
             _write(directory / "config.json", canonical_json({k: config[k] for k in (
                 "model", "reasoning_effort", "timeout_seconds", "harness_retries", "authentication_mode")}))
-            (_jev_attempt if provider == "jev" else _codex_attempt)(packet, config, attempt, directory)
+            visible, identities = _model_packet(packet)
+            _write(directory / "identity-map.json", canonical_json(identities))
+            _validate_packet(visible)
+            (_jev_attempt if provider == "jev" else _codex_attempt)(visible, config, attempt, directory)
         except urllib.error.HTTPError as exc:
             _write(directory / "response.txt", exc.read().decode("utf-8", errors="replace"))
             attempt["http_status"] = exc.code
@@ -359,6 +408,8 @@ def _classify(packet, config, provider):
             _error(attempt, "timeout", "Provider exceeded the attempt timeout", transient=True)
         except urllib.error.URLError:
             _error(attempt, "connection_error", "Jev connection failed", transient=True)
+        except ProviderLimitError as exc:
+            _error(attempt, "provider_limit", str(exc))
         except (ValueError, TypeError, KeyError, AttributeError, UnicodeError) as exc:
             _error(attempt, "protocol_error", str(exc), protocol=True)
         except OSError as exc:

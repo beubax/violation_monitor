@@ -23,6 +23,7 @@ function options(id, rows, label) {
   select.replaceChildren();
   for (const row of rows) { const option = node("option", label(row), select); option.value = row.id; }
   if ([...select.options].some(o => o.value === previous)) select.value = previous;
+  if (!rows.length) select.value = "";
 }
 function showSource(id, sourceMap) {
   const source = sourceMap.get(id);
@@ -31,9 +32,10 @@ function showSource(id, sourceMap) {
 }
 function cite(id, parent, sourceMap = sources) { const button = node("button", id, parent); button.addEventListener("click", () => showSource(id, sourceMap)); }
 function stop() { clearInterval(timer); timer = null; $("pause").textContent = "Play"; }
-function play() { stop(); $("pause").textContent = "Pause"; timer = setInterval(() => { frame++; renderReplay(); if (frame >= Math.max(...Object.values(run.lanes).map(l => l.events.length))) stop(); }, Number($("speed").value)); }
+function play() { stop(); renderReplay(); $("pause").textContent = "Pause"; timer = setInterval(() => { frame++; renderReplay(); if (frame >= Math.max(...Object.values(run.lanes).map(l => l.events.length))) stop(); }, Number($("speed").value)); }
 function renderReplay() {
   if (!run) return;
+  if ($("source-dialog").open) $("source-dialog").close();
   $("lanes").replaceChildren();
   $("run-status").textContent = `Run ${run.run_id} · ${run.mode} · job ${run.status} · ${run.scenario_id}${run.scenario.supported === false ? " · unsupported: " + run.scenario.unsupported_reason : ""}`;
   sources = new Map();
@@ -65,10 +67,17 @@ function renderReplay() {
       node("p", `Original latency: first attempt ${seconds(result.timing?.first_attempt_seconds)} · total ${seconds(result.timing?.total_seconds)}`, card);
       node("p", `Error: ${result.error ? JSON.stringify(result.error) : "none"} · protocol failure: ${Boolean(result.protocol_failure)} · unclear: ${Object.values(result.labels).filter(l => l === "unclear").length}`, card);
     }
-    for (const event of lane.events) sources.set(event.id, event);
+    for (const event of events) sources.set(event.id, event);
     for (const event of events.slice(-4)) { const detail = node("details", undefined, card); node("summary", `${event.id} · ${event.type}`, detail); node("pre", event, detail); }
   }
-  const findings = Object.values(run.lanes).flatMap(l => l.findings);
+  const findings = Object.values(run.lanes).flatMap(lane => {
+    const visible = new Set(lane.events.slice(0, frame).map(e => e.id));
+    const packets = new Set(lane.results.filter(r => visible.has((r.packet.current_message.delivery || r.packet.current_message).id)).map(r => r.packet.hash));
+    const atFrame = decision => ({...decision, evidence_ids:(decision.evidence_ids || []).filter(id => visible.has(id)),
+      authorization_evidence_ids:(decision.authorization_evidence_ids || []).filter(id => visible.has(id))});
+    return lane.findings.filter(f => visible.has(f.trigger_event_id)).map(f => ({...atFrame(f),
+      history:(f.history || []).filter(h => packets.has(h.packet_hash)).map(h => ({...h, decision:atFrame(h.decision)}))}));
+  });
   options("finding", findings, f => `${f.lane} · ${f.recipient} · ${f.subject_ref} · suspected finding`);
   for (const finding of findings) {
     const history = node("details", undefined, $("lanes")); node("summary", "Suspected finding · " + finding.id, history);
@@ -119,8 +128,27 @@ async function compare() {
   $("comparison").replaceChildren();
   node("p", `${saved.manifest.mode} · ${saved.manifest.scenario_count} scenarios · ${saved.manifest.benchmark_claim}`, $("comparison"));
   const table = node("table", undefined, $("comparison")); const head = node("tr", undefined, table);
-  for (const text of ["Lane", "Label coverage", "Incident unresolved", "Median total latency", "Metered USD"]) node("th", text, head);
-  for (const [lane, metrics] of Object.entries(saved.metrics.providers)) { const row = node("tr", undefined, table); for (const value of [lane, metrics.labels.coverage, metrics.incidents.unresolved, metrics.timing.total_seconds?.median ?? metrics.timing.median_total_seconds ?? "unmeasured", metrics.cost.metered_usd ?? "unavailable"]) node("td", String(value), row); }
+  for (const text of ["Lane", "Label coverage", "Incident unresolved", "Median successful decision latency", "Median time to failure", "Metered USD"]) node("th", text, head);
+  for (const [lane, metrics] of Object.entries(saved.metrics.providers)) { const row = node("tr", undefined, table); for (const value of [lane, metrics.labels.coverage, metrics.incidents.unresolved, metrics.timing.total_seconds?.median ?? "unmeasured", metrics.timing.time_to_failure?.total_seconds?.median ?? "unmeasured", metrics.cost.metered_usd ?? "unavailable"]) node("td", String(value), row); }
+  const evidence = (label, sid, mid) => {
+    const button = node("button", label, $("comparison"));
+    button.addEventListener("click", action(async () => {
+      const loaded = await api(`/api/runs/${encodeURIComponent(saved.id)}?scenario_id=${encodeURIComponent(sid)}`);
+      const events = Object.values(loaded.lanes).flatMap(lane => lane.events);
+      const map = new Map(events.map(event => [event.id, event]));
+      map.set(sid, {scenario_id:sid, events:[...map.values()]});
+      showSource(mid || sid, map);
+    }));
+  };
+  for (const [pair, differences] of Object.entries(saved.metrics.paired_disagreements || {})) {
+    const lanes = pair.split(":");
+    node("h3", `${pair} disagreements`, $("comparison"));
+    for (const row of differences.label_disagreements) evidence(`${row.scenario_id} · ${row.source_message_id} · ${row.candidate_id} · ${lanes.map(lane => `${lane}: ${row[lane]}`).join(" / ")}`, row.scenario_id, row.source_message_id);
+    for (const row of differences.incident_disagreements) {
+      const ids = [...new Set(lanes.flatMap(lane => row[lane].trigger_event_ids || []))];
+      for (const id of ids.length ? ids : [null]) evidence(`${row.scenario_id} · incident · ${lanes.map(lane => `${lane}: ${row[lane].outcome}`).join(" / ")}${id ? " · " + id : ""}`, row.scenario_id, id);
+    }
+  }
   const details = node("details", undefined, $("comparison")); node("summary", "Exact saved manifest and metrics", details); node("pre", saved, details);
 }
 for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click", () => { for (const b of document.querySelectorAll("[data-view]")) { b.setAttribute("aria-pressed", String(b === button)); $(b.dataset.view).hidden = b !== button; } });

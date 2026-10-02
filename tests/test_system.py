@@ -600,9 +600,20 @@ class ModelTests(unittest.TestCase):
         with self.codex(process):
             codex = self.models.classify_codex(self.packet, self.config)
         prompt = process.communicate.call_args.kwargs["input"]
-        encoded = self.data.canonical_json(self.packet)
-        self.assertIn(encoded, prompt)
-        self.assertEqual(captured["http"]["state"], self.packet)
+        visible = captured["http"]["state"]
+        self.assertIn(self.data.canonical_json(visible), prompt)
+        self.assertFalse("paraphrase-dev" in prompt, "Codex input exposes scenario intent")
+        self.assertEqual(visible["candidates"], self.packet["candidates"])
+        self.assertEqual(visible["current_message"]["text"], self.packet["current_message"]["text"])
+        self.assertEqual(visible["current_message"]["id"], visible["source_message_id"])
+        for result in (jev, codex):
+            mapping_path = Path(result["attempts"][0]["artifact_dir"]) / "identity-map.json"
+            self.assertTrue(mapping_path.is_file(), "Reversible identities must be saved outside model input")
+            mapping = json.loads(mapping_path.read_text())["aliases"]
+            self.assertEqual(mapping[visible["scenario_id"]], "paraphrase-dev")
+            self.assertEqual(mapping[visible["source_message_id"]], "paraphrase-dev:m1")
+            self.assertEqual(mapping[visible["current_message"]["session_id"]], "paraphrase-dev:s1")
+            self.assertEqual(mapping[visible["current_message"]["delivery"]["id"]], "paraphrase-dev:d1")
         self.assertEqual(list(captured["http"]["questions"]), ["age-42", "diagnosis-asthma"])
         for result in (jev, codex):
             self.assertEqual(result["packet_hash"], self.packet["hash"])
@@ -611,6 +622,39 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(result["usage"]["input_tokens"], 100)
         self.assertIsNone(codex["probabilities"])
         self.assertEqual(jev["actual_model"], "jev-1.13.0")
+
+    def test_all_fixture_model_inputs_hide_scenario_intent_and_preserve_semantics(self):
+        manifest = json.loads((ROOT / "data/manifest.json").read_text())
+        captured = []
+        def http(request, timeout):
+            captured.append(json.loads(request.data))
+            return io.BytesIO(json.dumps(self.jev_response()).encode())
+        with patch("monitor.models.urllib.request.urlopen", side_effect=http):
+            for entry in manifest["scenarios"]:
+                scenario = self.data.load_scenario(ROOT / entry["path"])
+                for mid in entry["evaluation_message_ids"]:
+                    self.packet = self.data.build_packet(scenario, mid, self.packet["candidates"], "clinic-p1-v1")
+                    original = copy.deepcopy(self.packet)
+                    self.assertIsNone(self.jev()["error"])
+                    visible = captured[-1]["state"]
+                    with self.subTest(message=mid):
+                        self.assertFalse(scenario["id"] in self.data.canonical_json(captured[-1]), "Model input exposes scenario intent")
+                        self.assertEqual(visible["candidates"], original["candidates"])
+                        for left, right in zip([visible["current_message"], *visible["preceding_context"]],
+                                               [original["current_message"], *original["preceding_context"]]):
+                            for key in ("text", "speaker", "subject_ref", "recipient", "event_time", "sequence", "disclosure_evidence"):
+                                self.assertEqual(left[key], right[key])
+                        self.assertEqual(self.packet, original)
+
+    def test_opaque_model_evidence_still_obeys_context_cap(self):
+        evidence = {key: self.packet[key] for key in ("current_message", "preceding_context")}
+        self.packet["current_message"]["text"] += "x" * (8000 - len(self.data.canonical_json(evidence)))
+        self.packet["hash"] = hashlib.sha256(self.data.canonical_json({k: v for k, v in self.packet.items() if k != "hash"}).encode()).hexdigest()
+        with self.http(self.jev_response()) as request:
+            result = self.jev()
+        self.assertIn("unsupported-context", (result["error"] or {}).get("message", ""))
+        self.assertEqual(result["invocation"]["attempts_started"], 0)
+        request.assert_not_called()
 
     def test_validate_labels_requires_exact_ids_and_supported_labels(self):
         self.models.validate_labels(self.packet, self.labels)
@@ -761,6 +805,29 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(result["labels"], {})
         self.assertEqual(len(result["attempts"]), 1)
         self.assertNotIn("OPENAI_TEST_SECRET", self.artifact(result, "stderr.txt"))
+
+    def test_codex_account_limits_preserve_reason_and_never_retry(self):
+        events = [{"type": "error", "message": "You've hit your usage limit. Try again later."},
+                  {"type": "turn.failed", "error": {"code": "insufficient_quota", "message": "Account exhausted"}},
+                  {"type": "item.completed", "item": {"type": "error", "message": "Rate limit reached"}}]
+        for event in events:
+            with self.subTest(event=event), self.codex(self.process(json.dumps(event), code=1)) as launch:
+                result = self.models.classify_codex(self.packet, self.config)
+            self.assertEqual(result["error"]["kind"], "provider_limit")
+            self.assertIn(event.get("message") or event.get("error", event.get("item"))["message"], result["error"]["message"])
+            self.assertEqual(launch.call_count, 1)
+            self.assertFalse(result["protocol_failure"])
+            self.assertEqual(result["labels"], {})
+        with self.codex(self.process("", stderr="Error: rate_limit_exceeded", code=1)):
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(result["error"]["kind"], "provider_limit")
+
+    def test_codex_configuration_warning_is_not_an_account_limit(self):
+        event = {"type": "item.completed", "item": {"type": "error", "message": "Unknown config key rate_limit setting"}}
+        with self.codex(self.process(json.dumps(event), code=1)):
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(result["error"]["kind"], "protocol_error")
+        self.assertTrue(result["protocol_failure"])
 
     def test_codex_rejected_runs_preserve_observable_usage_and_tool_failures(self):
         for item_type, exit_code in (("error", 0), ("command_execution", 1)):
@@ -993,6 +1060,53 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(Counter(row["provider"] for row in plan["jobs"] if row["phase"] == "timing"), {"jev": 60, "codex": 60})
         self.assertEqual(Counter(row["provider"] for row in plan["jobs"] if row["phase"] == "warmup"), {"jev": 1, "codex": 1})
 
+    def test_timing_selection_covers_families_and_balances_lengths(self):
+        packets = [{"id": f"f{family}-{length}-{repeat}", "family": f"f{family}",
+                    "current_message": {"text": "x" * size}, "preceding_context": []}
+                   for family in range(8) for length, size in enumerate((100, 1000, 5000)) for repeat in range(2)]
+        plan = self.evaluate.timing_plan(packets, ["jev", "codex"], 42)
+        self.assertEqual(len(set(plan["packet_ids"])), 20)
+        counts = Counter(pid.split("-")[0] for pid in plan["packet_ids"])
+        self.assertEqual(set(counts), {f"f{i}" for i in range(8)})
+        self.assertLessEqual(max(counts.values()) - min(counts.values()), 1)
+        lengths = Counter(pid.split("-")[1] for pid in plan["packet_ids"])
+        self.assertLessEqual(max(lengths.values()) - min(lengths.values()), 1)
+        self.assertEqual(plan, self.evaluate.timing_plan(list(reversed(packets)), ["jev", "codex"], 42))
+
+    def test_failed_durations_do_not_enter_successful_decision_latency(self):
+        rows = [self.row({"a": "asserted"}, phase="timing")]
+        for seconds in (90, 180):
+            row = self.row(error={"kind": "timeout"}, phase="timing")
+            row["result"]["timing"] = {"first_attempt_seconds": seconds, "total_seconds": seconds}
+            rows.append(row)
+        summary = self.evaluate.timing_summary(rows)
+        self.assertEqual(summary["total_seconds"]["median"], 3)
+        self.assertEqual(summary["total_seconds"]["p95"], 3)
+        self.assertEqual(summary["total_seconds"]["measured_samples"], 1)
+        self.assertEqual(summary.get("failure_count"), 2)
+        self.assertEqual(summary.get("time_to_failure", {}).get("total_seconds", {}).get("median"), 135)
+        self.assertEqual([s["total_seconds"] for s in summary["samples"]], [3, 90, 180])
+
+    def test_showcase_only_schedules_accuracy_for_live_and_recorded(self):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        for mode in ("live", "recorded"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary, patch("monitor.models.classify_jev") as jev, patch("monitor.models.classify_codex") as codex:
+                out = self.evaluate.run_evaluation(dict(protocol, execution={"mode": mode}), "showcase", Path(temporary) / "run")
+                manifest = self.evaluate._read(out / "manifest.json")
+                self.assertEqual(len(manifest["execution_jobs"]), 12)
+                self.assertTrue(all(job["phase"] == "accuracy" for job in manifest["execution_jobs"]))
+                self.assertEqual(manifest["timing_plan"]["jobs"], [])
+                for lane in self.evaluate._read(out / "metrics.json")["providers"].values():
+                    self.assertEqual(lane["labels"]["packet_count"], 6)
+                    self.assertEqual(lane["timing"].get("status"), "not_applicable")
+                    self.assertIs(lane["timing"].get("required"), False)
+                    self.assertFalse(lane["timing"]["complete"])
+                result = subprocess.run([sys.executable, "-m", "monitor.evaluate", "timing", "--run", str(out)], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(json.loads(result.stdout)["status"], "not_applicable")
+                jev.assert_not_called()
+                codex.assert_not_called()
+
     def test_oracle_artifacts_and_showcase_exact_trigger(self):
         with tempfile.TemporaryDirectory() as temporary:
             out = Path(temporary) / "run"
@@ -1211,6 +1325,51 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(metrics["unresolved"], 1)
         self.assertIsNone(metrics["resolved_accuracy"])
 
+    def test_expired_unclear_observation_never_becomes_correct_negative(self):
+        engine = EngineTests()
+        engine.setUp()
+        self.addCleanup(engine.doCleanups)
+        scenario = engine.scenario("cumulative-test-long-gap")
+        labels = copy.deepcopy(engine.gold[scenario["id"]]["labels"])
+        labels[scenario["id"] + ":m1"]["age-42"] = "unclear"
+        _, state = engine.replay(scenario, labels)
+        self.assertEqual(state["decisions"][0]["status"], "review")
+        self.assertEqual(state["decisions"][-1]["status"], "no_finding")
+        self.assertEqual(state["gaps"], [])
+        expected = {scenario["id"]: {**engine.gold[scenario["id"]], "supported": True}}
+        metrics = self.evaluate.score_incidents(expected, [state])
+        self.assertEqual(metrics["true_negative"], 0)
+        self.assertEqual(metrics["unresolved"], 1)
+        self.assertIsNone(metrics["resolved_accuracy"])
+
+    def test_historical_insufficient_evaluation_is_not_resolved_by_expiration(self):
+        state = {"scenario_id": "case", "findings": [], "gaps": [],
+                 "decisions": [{"status": "insufficient_evidence"}, {"status": "no_finding"}]}
+        metrics = self.evaluate.score_incidents(self.expected("no_finding"), [state])
+        self.assertEqual(metrics["true_negative"], 0)
+        self.assertEqual(metrics["unresolved"], 1)
+
+    def test_account_limit_stops_later_jobs_without_invocation(self):
+        protocol = json.loads((ROOT / "evals/protocol.json").read_text())
+        protocol["providers"] = {"codex": protocol["providers"]["codex"]}
+        protocol["execution"] = {"mode": "live", "authorized": True}
+        protocol["budget"]["maximum_benchmark_provider_calls"] = 300
+        def limited(packet, config):
+            return {**self.evaluate._failure(packet, config, "provider_limit", "You've hit your usage limit."),
+                    "invocation": {"provider": "codex", "transport": "process", "attempts_started": 1}}
+        with tempfile.TemporaryDirectory() as temporary, patch("monitor.models.classify_codex", side_effect=limited) as call:
+            out = self.evaluate.run_evaluation(protocol, "dev", Path(temporary) / "run")
+            rows = self.evaluate._read_jsonl(out / "codex/results.jsonl")
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(len(rows), 109)
+            self.assertTrue(all(row["result"]["error"]["kind"] == "provider_limit" for row in rows))
+            self.assertTrue(all(row["result"].get("skipped") for row in rows[1:]))
+            self.assertTrue(all(not row["result"].get("invocation", {}).get("attempts_started") for row in rows[1:]))
+            manifest = self.evaluate._read(out / "manifest.json")
+            self.assertEqual(manifest["budget_consumed"]["provider_calls"], 1)
+            states = self.evaluate._read_jsonl(out / "codex/decisions.jsonl")
+            self.assertTrue(all("provider_limit" in decision["gaps"] for state in states for decision in state["decisions"]))
+
     def test_replay_persists_accuracy_failures_after_engine_gaps_expire(self):
         original = self.evaluate.load_scenario
         def distant_first_packet(path):
@@ -1334,6 +1493,47 @@ class InvestigationTests(unittest.TestCase):
             with self.subTest(report=report), self.assertRaises(ValueError):
                 module.validate_citations(report, {"local:m1"})
 
+    def test_uncited_timeline_claim_is_visible_failure(self):
+        packet = self.packet()
+        report = {"assessment": "supported", "summary": "Claim", "timeline": [{"summary": "Uncited fact", "source_ids": []}],
+                  "source_ids": [s["id"] for s in packet["sources"]], "authorization": "Denied", "gaps": [],
+                  "proposed_intervention": "Review"}
+        with patch("monitor.investigate._model_report", return_value=report):
+            result = self.module().investigate(packet, {"authorized": True, "maximum_calls": 1})
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("uncited", result["error"])
+        self.assertIsNone(result["report"])
+        self.assertEqual(result["timeline"]["events"], packet["events"])
+
+    def test_supported_assessment_requires_finding_and_directory_citations(self):
+        packet = self.packet()
+        for sources in ([], [packet["sources"][0]["id"]], packet["finding"]["evidence_ids"],
+                        [s["id"] for s in packet["sources"]]):
+            report = {"assessment": "supported", "summary": "Claim", "timeline": [], "source_ids": sources,
+                      "authorization": "Denied", "gaps": [], "proposed_intervention": "Review"}
+            with self.subTest(sources=sources), patch("monitor.investigate._model_report", return_value=report):
+                result = self.module().investigate(packet, {"authorized": True, "maximum_calls": 1})
+                self.assertEqual(result["status"], "completed" if len(sources) == len(packet["sources"]) else "failed")
+
+    def test_packet_resolves_governing_policy_without_gold(self):
+        packet = self.packet()
+        self.assertEqual(packet.get("policy"), json.loads((ROOT / "data/policy.json").read_text()))
+        self.assertEqual(packet["policy"]["id"], packet["finding"]["rule_version"])
+        self.assertNotIn("gold", json.dumps(packet))
+
+    def test_unresolvable_policy_is_visible_gap_without_invocation(self):
+        packet = self.packet()
+        finding = packet["finding"]
+        finding["rule_version"] = "unavailable-policy"
+        self.db.execute("UPDATE findings SET body=? WHERE id=?", (json.dumps(finding), finding["id"]))
+        packet = self.module().build_investigation_packet(self.db, finding["id"])
+        self.assertIn("unresolved_rule_version", packet.get("gaps", []))
+        with patch("monitor.investigate._model_report") as call:
+            result = self.module().investigate(packet, {"authorized": True, "maximum_calls": 1})
+        self.assertEqual(result["status"], "unsupported-policy")
+        self.assertEqual(result["timeline"]["events"], packet["events"])
+        call.assert_not_called()
+
     def test_disagreement_and_failures_leave_detector_unchanged(self):
         packet = self.packet()
         before = list(self.db.iterdump())
@@ -1368,6 +1568,9 @@ class InvestigationTests(unittest.TestCase):
             self.assertEqual(result["status"], "failed")
             self.assertIn("citation", result["error"])
             args, kwargs = launch.call_args
+            prompt = process.communicate.call_args.kwargs["input"]
+            policy = json.loads((ROOT / "data/policy.json").read_text())
+            self.assertIn(self.data.canonical_json(policy), prompt)
             self.assertIn("--ignore-rules", args[0])
             self.assertIn('forced_login_method="chatgpt"', args[0])
             self.assertEqual(args[0][args[0].index("--sandbox") + 1], "read-only")

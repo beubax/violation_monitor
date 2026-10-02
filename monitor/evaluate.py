@@ -109,7 +109,8 @@ def score_incidents(expected: dict, decisions: list[dict]) -> dict:
                 row.get("packet", {}).get("source_message_id"), {})) for row in state.get("results", []))
             uncertain = (expected_incident["status"] in ("review", "insufficient_evidence") or not state
                          or state.get("gaps") or state.get("evaluation_failures") or historical_failure
-                         or (state.get("decisions") and state["decisions"][-1]["status"] in ("review", "insufficient_evidence")))
+                         or any(decision["status"] in ("review", "insufficient_evidence")
+                                for decision in state.get("decisions", [])))
             if matches:
                 outcome = "detected"
                 event_ids = case.get("event_ids", [])
@@ -144,9 +145,27 @@ def score_incidents(expected: dict, decisions: list[dict]) -> dict:
 
 
 def timing_plan(packets, providers, seed):
-    """Select only from packet IDs, before any predictions exist."""
+    """Balance families and evidence-length thirds before seeded execution order."""
     rng = random.Random(seed)
-    ids = rng.sample(sorted(packet["id"] for packet in packets), min(20, len(packets)))
+    families = {entry["id"]: entry["family"] for entry in _read(ROOT / "data/manifest.json")["scenarios"]}
+    ranked = sorted(packets, key=lambda p: (len(canonical_json({key: p.get(key) for key in
+                    ("current_message", "preceding_context")})), p["id"]))
+    groups, strata = {}, {}
+    for index, packet in enumerate(ranked):
+        family = packet.get("family", families.get(packet.get("scenario_id"), "unknown"))
+        bucket = min(2, 3 * index // len(ranked))
+        groups.setdefault(family, {}).setdefault(bucket, []).append(packet["id"])
+        strata[packet["id"]] = {"family": family, "length_third": bucket,
+            "evidence_characters": len(canonical_json({key: packet.get(key) for key in ("current_message", "preceding_context")}))}
+    ids, lengths = [], Counter()
+    while len(ids) < min(20, len(packets)):
+        for family in sorted(groups):
+            available = [bucket for bucket, members in groups[family].items() if members]
+            if available and len(ids) < 20:
+                bucket = min(available, key=lambda b: (lengths[b], b))
+                members = groups[family][bucket]
+                ids.append(members.pop(len(members) // 2))
+                lengths[bucket] += 1
     jobs = []
     if ids:
         order = list(providers)
@@ -160,6 +179,8 @@ def timing_plan(packets, providers, seed):
             rng.shuffle(lanes)
             jobs.extend({"provider": provider, "packet_id": pid, "phase": "timing", "round": number} for provider in lanes)
     return {"seed": seed, "packet_ids": ids, "requested_packet_count": 20, "available_packet_count": len(ids),
+            "selection": "family_round_robin_balanced_evidence_length_thirds_v1",
+            "selected_strata": {pid: strata[pid] for pid in ids},
             "rounds": 3, "concurrency_per_provider": 1, "jobs": jobs}
 
 
@@ -185,6 +206,7 @@ def _timing_complete(rows, plan, provider):
         actual[identity] += 1
         result = row.get("result")
         if (not _envelope(result) or result.get("error") or result.get("protocol_failure")
+                or not result.get("labels") or any(label not in LABELS for label in result["labels"].values())
                 or any(type(result.get("timing", {}).get(field)) not in (int, float)
                        or not math.isfinite(result["timing"][field]) or result["timing"][field] < 0
                        for field in ("first_attempt_seconds", "total_seconds"))):
@@ -206,19 +228,25 @@ def timing_summary(rows, plan=None, provider=None):
         samples.append({"packet_id": row.get("packet_id"), "round": row.get("round"),
                         "mode": row.get("mode"), "error": result.get("error"),
                         "protocol_failure": result.get("protocol_failure", False),
+                        "successful_decision": bool(result.get("labels")) and _valid(result, result["labels"]),
                         "first_attempt_seconds": timing.get("first_attempt_seconds"),
                         "total_seconds": timing.get("total_seconds")})
     summary = {"sample_count": len(samples), "samples": samples,
+               "failure_count": sum(not sample["successful_decision"] for sample in samples),
+               "latency_basis": "successful_complete_decisions_only", "time_to_failure": {},
                "warmup_samples": [row for row in rows if row.get("phase") == "warmup"],
                "cli_overhead_subtracted": False}
-    for field in ("first_attempt_seconds", "total_seconds"):
-        values = sorted(sample[field] for sample in samples if type(sample[field]) in (int, float)
-                        and math.isfinite(sample[field]) and sample[field] >= 0)
-        summary[field] = {"measured_samples": len(values), "median": statistics.median(values) if values else None,
-                          "p95": values[math.ceil(.95 * len(values)) - 1] if values else None,
-                          "percentile_method": "nearest_rank"}
+    for successful, target in ((True, summary), (False, summary["time_to_failure"])):
+        for field in ("first_attempt_seconds", "total_seconds"):
+            values = sorted(sample[field] for sample in samples if sample["successful_decision"] == successful
+                            and type(sample[field]) in (int, float) and math.isfinite(sample[field]) and sample[field] >= 0)
+            target[field] = {"measured_samples": len(values), "median": statistics.median(values) if values else None,
+                             "p95": values[math.ceil(.95 * len(values)) - 1] if values else None,
+                             "percentile_method": "nearest_rank"}
     if plan is not None:
-        summary["complete"], summary["schedule_errors"] = _timing_complete(rows, plan, provider)
+        summary["required"] = plan.get("required", True)
+        summary["complete"], summary["schedule_errors"] = _timing_complete(rows, plan, provider) if summary["required"] else (False, [])
+        summary["status"] = "not_applicable" if not summary["required"] else "complete" if summary["complete"] else "incomplete"
     return summary
 
 
@@ -313,6 +341,9 @@ def _result(packet, job, protocol, run_dir, budget, recordings):
         except ValueError:
             return _failure(packet, config, "missing_or_invalid_invocation_provenance")
         return result
+    stopped = budget.setdefault("stopped_providers", {})
+    if provider in stopped:
+        return {**_failure(packet, config, "provider_limit", stopped[provider]), "skipped": True}
     calls = 1 + protocol.get("harness_retries", 1)
     if protocol["execution"].get("authorized") is not True:
         return _failure(packet, config, "live_not_authorized")
@@ -331,6 +362,8 @@ def _result(packet, job, protocol, run_dir, budget, recordings):
         {**config, "timeout_seconds": protocol.get("timeout_seconds", 180),
          "harness_retries": protocol.get("harness_retries", 1), "output_dir": str(run_dir / provider / "requests")})
     budget["calls"] += result.get("invocation", {}).get("attempts_started", 0)
+    if (result.get("error") or {}).get("kind") == "provider_limit":
+        stopped[provider] = result["error"].get("message", "Provider limit reached")
     if provider != "codex":
         cost = cost_summary(provider, [{"result": result}], config)["metered_usd"]
         budget["unknown_cost"] |= cost is None
@@ -400,6 +433,9 @@ def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
         packet_failures.extend(gaps)
         paths.append(entry["path"])
     plan = timing_plan(packets, providers, protocol.get("timing", {}).get("seed", 42))
+    if split == "showcase" and mode != "oracle":
+        plan.update(required=False, status="not_applicable", packet_ids=[], selected_strata={},
+                    available_packet_count=0, jobs=[], reason="Showcase is excluded from benchmark timing")
     jobs = []
     rng = random.Random(plan["seed"])
     for packet in packets:
@@ -511,8 +547,9 @@ def main(argv=None):
             manifest = _read(args.run / "manifest.json")
             providers = {p: timing_summary(_read_jsonl(args.run / p / "results.jsonl"), manifest.get("timing_plan", {}), p)
                          for p in manifest["providers"]}
-            complete = bool(providers) and all(summary["complete"] for summary in providers.values())
-            print(canonical_json({"status": "ok" if complete else "incomplete", "mode": manifest["mode"],
+            complete = bool(providers) and all(summary["complete"] or not summary["required"] for summary in providers.values())
+            status = "not_applicable" if providers and all(not summary["required"] for summary in providers.values()) else "ok" if complete else "incomplete"
+            print(canonical_json({"status": status, "mode": manifest["mode"],
                                   "scenario_count": manifest["scenario_count"], "providers": providers}))
             return 0 if complete else 1
         protocol = _read(args.protocol if args.command == "run" else ROOT / "evals/protocol.json")
@@ -523,7 +560,7 @@ def main(argv=None):
         metrics = _read(out / "metrics.json")
         failed = any(lane["labels"]["failed_packets"] for lane in metrics["providers"].values())
         if metrics["mode"] != "oracle":
-            failed |= any(not lane["timing"]["complete"] for lane in metrics["providers"].values())
+            failed |= any(lane["timing"]["required"] and not lane["timing"]["complete"] for lane in metrics["providers"].values())
         print(canonical_json({"status": "incomplete" if failed else "ok", "run_dir": str(out.resolve()),
             "mode": metrics["mode"], "split": metrics["split"], "scenario_count": metrics["scenario_count"],
             "gold_review_status": metrics["gold_review_status"], "benchmark_claim": metrics["benchmark_claim"],

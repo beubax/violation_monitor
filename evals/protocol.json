@@ -1,8 +1,8 @@
 {
-  "version": "detector-protocol-v1.1",
+  "version": "detector-protocol-v1.2",
   "status": "development_only_not_benchmark_frozen",
   "retrieved_on": "2026-10-03",
-  "packet_format": "monitor.data canonical UTF-8 JSON; SHA-256 excludes hash; preserve candidate order",
+  "packet_format": "monitor.data canonical UTF-8 JSON; SHA-256 excludes hash; preserve candidate order; shared provider boundary aliases routing IDs with SHA-256 (version 1), rehashes model input and saves reversible identity-map.json outside input",
   "labels": ["asserted", "not_asserted", "unclear"],
   "timeout_seconds": 180,
   "harness_retries": 1,
@@ -15,7 +15,9 @@
     "packet_count": 20,
     "measured_rounds": 3,
     "warmup_packets_per_provider": 1,
-    "selection": "Seeded sample from packet IDs before outcomes; included unsupported packets remain visible gaps",
+    "selection": "Family round robin with balanced evidence-length thirds before seeded ordering; 20 predetermined IDs and strata saved before outcomes; included unsupported packets remain visible gaps",
+    "showcase": "Accuracy only; warm-up and measured timing are not applicable",
+    "latency_basis": "Successful complete decisions only; failed durations retained separately as time_to_failure and in raw samples",
     "ordering": "Seeded packet order and provider interleaving; sequential calls",
     "percentile": "nearest_rank",
     "cli_overhead_subtraction": false
