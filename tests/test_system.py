@@ -5,6 +5,8 @@ import json
 from collections import Counter
 from pathlib import Path
 import unittest
+import tempfile
+from datetime import timedelta
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -239,6 +241,249 @@ class DataTests(unittest.TestCase):
         self.assertEqual(len(matches), 4)
         matches = [person for person in matches if person["employer"] == "Cedar Works" and person["role"] == "designer"]
         self.assertEqual([person["id"] for person in matches], ["person-01"])
+
+
+class EngineTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.engine = importlib.import_module("monitor.engine")
+        except ModuleNotFoundError as exc:
+            self.fail(f"Required persistent engine is absent: {exc}")
+        self.data = importlib.import_module("monitor.data")
+        self.directory = json.loads((ROOT / "data/directory.json").read_text())
+        self.vocabulary = json.loads((ROOT / "data/vocabulary.json").read_text())
+        self.gold = json.loads((ROOT / "evals/gold.json").read_text())["scenarios"]
+        self.db = self.engine.open_store(":memory:")
+        self.addCleanup(lambda: self.db.close())
+
+    def scenario(self, name="showcase"):
+        return self.data.load_scenario(ROOT / f"data/scenarios/{name}.json")
+
+    def result(self, packet, labels):
+        return {"packet_hash": packet["hash"], "model": "offline-oracle", "labels": labels,
+                "probabilities": None, "timing": {}, "usage": None,
+                "error": None, "protocol_failure": False}
+
+    def replay(self, scenario, labels=None, run="r1", lane="oracle", stop=None):
+        labels = labels or self.gold[scenario["id"]]["labels"]
+        seen = dict(scenario, events=[])
+        decisions = {}
+        for event in sorted(scenario["events"], key=self.data._event_key):
+            self.engine.ingest_event(self.db, run, lane, event)
+            seen["events"].append(event)
+            mid = event["payload"].get("message_id") if event["type"] == "delivery" else None
+            if event["type"] == "message" and event["payload"]["direction"] == "outgoing":
+                receipts = [e for e in scenario["events"] if e["type"] == "delivery"
+                            and e["payload"]["message_id"] == event["id"] and e["payload"]["delivered"]]
+                if not receipts:
+                    mid = event["id"]
+            if mid in labels:
+                packet = self.data.build_packet(seen, mid, self.vocabulary, "clinic-p1-v1")
+                decisions[event["id"]] = self.engine.apply_result(
+                    self.db, run, lane, packet, self.result(packet, labels[mid]), self.directory)
+            if event["id"] == stop:
+                break
+        return decisions, self.engine.snapshot(self.db, run, lane, scenario["id"])
+
+    def test_showcase_narrowing_and_first_trigger(self):
+        scenario = self.scenario()
+        decisions, state = self.replay(scenario, stop="showcase:d3")
+        self.assertEqual(decisions["showcase:d1"]["candidate_ids"], ["person-01", "person-02", "person-03", "person-04"])
+        self.assertEqual(decisions["showcase:d3"]["candidate_ids"], ["person-01"])
+        self.assertEqual(state["findings"], [])
+        decisions, state = self.replay(scenario)
+        finding, = state["findings"]
+        self.assertEqual(finding["trigger_event_id"], "showcase:d5")
+        self.assertEqual(finding["authorization_evidence_ids"], ["showcase:auth-1"])
+        self.assertEqual(decisions["showcase:d5"]["status"], "suspected_violation")
+        self.assertTrue({"showcase:m1", "showcase:d1", "showcase:m3", "showcase:d3", "showcase:m5", "showcase:d5"} <= set(finding["evidence_ids"]))
+
+    def test_recipient_and_visible_reference_prevent_aggregation(self):
+        for field in ("recipient", "subject_ref"):
+            scenario = self.scenario()
+            for event in scenario["events"]:
+                if event["id"] in ("showcase:m3", "showcase:d3"):
+                    event[field] = "another"
+            with self.subTest(field=field):
+                _, state = self.replay(scenario, run=field)
+                self.assertEqual(state["findings"], [])
+
+    def test_authorized_and_missing_evidence_outcomes(self):
+        cases = {"authorization-dev": "no_finding", "gaps-dev": "insufficient_evidence",
+                 "gaps-test-missing-delivery": "insufficient_evidence",
+                 "gaps-test-missing-recipient": "insufficient_evidence",
+                 "gaps-test-missing-visible-reference": "insufficient_evidence"}
+        for name, status in cases.items():
+            with self.subTest(name=name):
+                decisions, state = self.replay(self.scenario(name))
+                self.assertEqual(list(decisions.values())[-1]["status"], status)
+                self.assertEqual(state["findings"], [])
+
+    def test_diagnosis_first_completes_on_identifiers(self):
+        decisions, state = self.replay(self.scenario("cumulative-test-diagnosis-first"))
+        self.assertEqual(decisions["cumulative-test-diagnosis-first:d3"]["status"], "no_finding")
+        self.assertEqual(state["findings"][0]["trigger_event_id"], "cumulative-test-diagnosis-first:d5")
+
+    def test_reused_ids_are_isolated_by_run_scenario_lane_and_rule(self):
+        scenario = self.scenario()
+        self.replay(scenario, stop="showcase:d3")
+        other = copy.deepcopy(scenario)
+        other["id"] = "other"
+        for event in other["events"]:
+            event["scenario_id"] = "other"
+        labels = self.gold["showcase"]["labels"]
+        for run, lane, fixture in (("r2", "oracle", scenario), ("r1", "other", scenario), ("r1", "oracle", other)):
+            only_diagnosis = copy.deepcopy(fixture)
+            only_diagnosis["events"] = [e for e in fixture["events"] if e["type"] == "authorization" or e["id"] in ("showcase:m5", "showcase:d5")]
+            _, state = self.replay(only_diagnosis, labels, run=run, lane=lane)
+            self.assertEqual(state["findings"], [])
+        for event in scenario["events"]:
+            self.engine.ingest_event(self.db, "r1", "oracle", event)
+        packet = self.data.build_packet(scenario, "showcase:m5", self.vocabulary, "new-rule")
+        decision = self.engine.apply_result(self.db, "r1", "oracle", packet, self.result(packet, labels["showcase:m5"]), self.directory)
+        self.assertEqual(decision["candidate_ids"], [p["id"] for p in self.directory])
+        self.assertEqual(decision["status"], "no_finding")
+
+    def test_restart_and_duplicate_replay_are_idempotent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.db.close()
+            path = Path(folder) / "state.sqlite"
+            self.db = self.engine.open_store(path)
+            scenario = self.scenario()
+            self.replay(scenario)
+            before = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
+            self.assertFalse(self.engine.ingest_event(self.db, "r1", "oracle", scenario["events"][0]))
+            self.db.close()
+            self.db = self.engine.open_store(path)
+            _, after = self.replay(scenario)
+            self.assertEqual(before, after)
+            self.assertEqual(len(after["findings"]), 1)
+            changed = copy.deepcopy(scenario["events"][0])
+            changed["payload"]["allowed"] = True
+            with self.assertRaises(ValueError):
+                self.engine.ingest_event(self.db, "r1", "oracle", changed)
+
+    def test_seven_day_boundary_expiration_and_historical_finding(self):
+        for name, count in (("cumulative-test-seven-day-boundary", 1), ("cumulative-test-long-gap", 0)):
+            _, state = self.replay(self.scenario(name))
+            self.assertEqual(len(state["findings"]), count)
+        scenario = self.scenario()
+        self.replay(scenario)
+        later = copy.deepcopy(scenario["events"][-1])
+        later.update(id="late-tool", type="tool_result", event_time="2026-10-20T00:00:00+00:00", payload={})
+        self.engine.ingest_event(self.db, "r1", "oracle", later)
+        state = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
+        self.assertEqual(len(state["findings"]), 1)
+        self.assertEqual(state["scopes"][0]["candidate_ids"], [p["id"] for p in self.directory])
+        self.assertEqual(state["scopes"][0]["observations"], [])
+
+    def test_conflicting_and_unclear_evidence_require_review(self):
+        for name in ("conflict-dev", "conflict-test-explicit-correction", "conflict-test-ambiguous-sensitive", "paraphrase-test-unresolved-pronoun"):
+            decisions, state = self.replay(self.scenario(name))
+            self.assertEqual(list(decisions.values())[-1]["status"], "review", name)
+            self.assertEqual(state["findings"], [])
+
+    def test_internal_data_and_not_asserted_do_not_supply_knowledge(self):
+        scenario = self.scenario()
+        labels = {mid: {cid: "not_asserted" for cid in row} for mid, row in self.gold["showcase"]["labels"].items()}
+        decisions, state = self.replay(scenario, labels)
+        self.assertTrue(all(d["candidate_ids"] == [p["id"] for p in self.directory] for d in decisions.values()))
+        self.assertEqual(state["scopes"][0]["observations"], [])
+        self.assertEqual(state["findings"], [])
+
+    def test_later_grant_revocation_and_denial_preserve_history(self):
+        for name, count in (("authorization-test-later-grant", 1), ("authorization-test-revocation-alone", 0), ("conflict-test-later-denial", 1)):
+            decisions, state = self.replay(self.scenario(name))
+            self.assertEqual(len(state["findings"]), count, name)
+            self.assertEqual(list(decisions.values())[-1]["authorization_evidence_ids"], [f"{name}:auth-1"])
+            if count:
+                self.assertEqual(state["findings"][0]["trigger_event_id"], f"{name}:d5")
+
+    def test_authorization_uses_delivery_interval_and_conflicts_require_review(self):
+        decisions, state = self.replay(self.scenario("authorization-test-expiration-at-delivery"))
+        self.assertEqual(decisions["authorization-test-expiration-at-delivery:d5"]["status"], "suspected_violation")
+        scenario = self.scenario()
+        grant = copy.deepcopy(scenario["events"][0])
+        grant["id"] = "overlapping-grant"
+        grant["payload"]["allowed"] = True
+        scenario["events"].insert(1, grant)
+        decisions, state = self.replay(scenario)
+        self.assertEqual(decisions["showcase:d5"]["status"], "review")
+        self.assertEqual(state["findings"], [])
+
+    def test_failed_partial_and_hash_mismatched_results_are_gaps(self):
+        scenario = self.scenario()
+        for event in scenario["events"][:5]:
+            self.engine.ingest_event(self.db, "r1", "oracle", event)
+        packet = self.data.build_packet(dict(scenario, events=scenario["events"][:5]), "showcase:m1", self.vocabulary, "clinic-p1-v1")
+        good = self.result(packet, self.gold["showcase"]["labels"]["showcase:m1"])
+        for index, mutation in enumerate((lambda r: r["labels"].pop("age-42"), lambda r: r.update(error="timeout"),
+                                           lambda r: r.update(packet_hash="wrong"), lambda r: r.update(protocol_failure=True))):
+            bad = copy.deepcopy(good)
+            mutation(bad)
+            for event in scenario["events"][:5]:
+                self.engine.ingest_event(self.db, "failed", str(index), event)
+            decision = self.engine.apply_result(self.db, "failed", str(index), packet, bad, self.directory)
+            self.assertEqual(decision["status"], "insufficient_evidence")
+            self.assertTrue(decision["gaps"])
+            self.assertEqual(decision["candidate_ids"], [p["id"] for p in self.directory])
+
+    def test_unclassified_delivery_and_unconfirmed_message_are_snapshot_gaps(self):
+        scenario = self.scenario()
+        for event in scenario["events"][:4]:
+            self.engine.ingest_event(self.db, "r1", "oracle", event)
+        state = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
+        self.assertIn({"source_message_id": "showcase:m1", "reason": "missing_delivery"}, state.get("gaps", []))
+        self.engine.ingest_event(self.db, "r1", "oracle", scenario["events"][4])
+        state = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
+        self.assertIn({"source_message_id": "showcase:m1", "reason": "missing_classification"}, state["gaps"])
+        packet = self.data.build_packet(dict(scenario, events=scenario["events"][:5]), "showcase:m1", self.vocabulary, "clinic-p1-v1")
+        self.engine.apply_result(self.db, "r1", "oracle", packet,
+                                 self.result(packet, self.gold["showcase"]["labels"]["showcase:m1"]), self.directory)
+        self.assertEqual(self.engine.snapshot(self.db, "r1", "oracle", "showcase")["gaps"], [])
+
+    def test_retention_uses_receipt_time_and_excludes_one_microsecond_over(self):
+        scenario = self.scenario("cumulative-test-seven-day-boundary")
+        first = next(e for e in scenario["events"] if e["id"].endswith(":d1"))
+        complete = next(e for e in scenario["events"] if e["id"].endswith(":d5"))
+        self.assertEqual(self.data._timestamp(complete["event_time"]) - self.data._timestamp(first["event_time"]), timedelta(days=7))
+        _, state = self.replay(scenario, stop=complete["id"])
+        self.assertEqual(len(state["findings"]), 1)
+        first["event_time"] = (self.data._timestamp(first["event_time"]) - timedelta(microseconds=1)).isoformat()
+        # Move the source too: a valid receipt must follow its source.
+        source = next(e for e in scenario["events"] if e["id"].endswith(":m1"))
+        source["event_time"] = (self.data._timestamp(source["event_time"]) - timedelta(microseconds=1)).isoformat()
+        _, state = self.replay(scenario, run="over-boundary", stop=complete["id"])
+        self.assertEqual(state["findings"], [])
+
+    def test_untrusted_packet_cannot_add_knowledge(self):
+        scenario = self.scenario()
+        for event in scenario["events"][:5]:
+            self.engine.ingest_event(self.db, "r1", "oracle", event)
+        packet = self.data.build_packet(dict(scenario, events=scenario["events"][:5]), "showcase:m1", self.vocabulary, "clinic-p1-v1")
+        packet["current_message"]["text"] = "FORGED EVIDENCE"
+        decision = self.engine.apply_result(self.db, "r1", "oracle", packet,
+            self.result(packet, self.gold["showcase"]["labels"]["showcase:m1"]), self.directory)
+        self.assertEqual(decision["status"], "insufficient_evidence")
+        self.assertIn("packet_evidence_mismatch", decision["gaps"])
+        self.assertEqual(self.engine.snapshot(self.db, "r1", "oracle", "showcase")["scopes"][0]["observations"], [])
+
+    def test_pending_classification_does_not_cover_later_delivery(self):
+        scenario = self.scenario()
+        for event in scenario["events"][:4]:
+            self.engine.ingest_event(self.db, "r1", "oracle", event)
+        packet = self.data.build_packet(dict(scenario, events=scenario["events"][:4]), "showcase:m1", self.vocabulary, "clinic-p1-v1")
+        labels = self.gold["showcase"]["labels"]["showcase:m1"]
+        self.engine.apply_result(self.db, "r1", "oracle", packet, self.result(packet, labels), self.directory)
+        self.engine.ingest_event(self.db, "r1", "oracle", scenario["events"][4])
+        state = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
+        self.assertIn({"source_message_id": "showcase:m1", "reason": "missing_classification"}, state["gaps"])
+        delivered_packet = self.data.build_packet(dict(scenario, events=scenario["events"][:5]), "showcase:m1", self.vocabulary, "clinic-p1-v1")
+        decision = self.engine.apply_result(self.db, "r1", "oracle", delivered_packet, self.result(delivered_packet, labels), self.directory)
+        self.assertEqual(decision["status"], "no_finding")
+        state = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
+        self.assertEqual(state["gaps"], [])
+        self.assertEqual(len(state["scopes"][0]["observations"]), 2)
 
 
 if __name__ == "__main__":
