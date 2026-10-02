@@ -52,11 +52,33 @@ def _scope(packet):
     return [packet["recipient"], packet["subject_ref"], packet["rule_version"]]
 
 
-def _state(records, scope, at, directory):
+def _coverage_gaps(events, records, scope, at, cutoff):
+    observed = sorted((event for event in events if _event_key(event) <= cutoff), key=_event_key)
+    gaps = []
+    for message in observed:
+        if message["type"] != "message" or message["payload"]["direction"] != "outgoing" or [message["recipient"], message["subject_ref"]] != scope[:2]:
+            continue
+        receipt = next((event for event in observed if event["type"] == "delivery"
+                        and event["payload"]["message_id"] == message["id"] and event["payload"]["delivered"]
+                        and event["recipient"] == message["recipient"] and event["subject_ref"] == message["subject_ref"]), None)
+        if not timedelta(0) <= at - _timestamp((receipt or message)["event_time"]) <= timedelta(days=7):
+            continue
+        classifications = [row for row in records if row["scope"] == scope
+                           and row["packet"]["source_message_id"] == message["id"]
+                           and (_timestamp(row["event_key"][0]), *row["event_key"][1:]) <= cutoff]
+        covered = any(row["eligible"] and row["packet"]["current_message"].get("delivery") for row in classifications)
+        reasons = (["missing_delivery"] if receipt is None else ["missing_classification"] if not covered else [])
+        reasons += [reason for row in classifications for reason in row["gaps"]
+                    if reason != "missing_delivery" or receipt is None]
+        gaps.extend({"source_message_id": message["id"], "reason": reason} for reason in sorted(set(reasons)))
+    return gaps
+
+
+def _state(records, scope, at, directory, events, cutoff):
     retained = [row for row in records if row["scope"] == scope
                 and timedelta(0) <= at - _timestamp(row["observed_time"]) <= timedelta(days=7)]
     confirmed = {row["packet"]["source_message_id"] for row in retained if row["eligible"]}
-    gaps = []
+    gaps = [gap["reason"] for gap in _coverage_gaps(events, records, scope, at, cutoff)]
     observations = []
     evidence = set()
     for row in retained:
@@ -147,9 +169,10 @@ def apply_result(db, run_id: str, lane: str, packet: dict, result: dict, directo
            "eligible": not gaps, "gaps": sorted(set(gaps)), "observations": observations,
            "evidence_ids": [message["id"], delivery["id"]] if delivery else [message["id"]]}
     # ponytail: bounded fixture replay scans stored rows; index observations if real log volume is introduced.
+    before = _state(records, scope, _timestamp(observed_time), directory, events, event_key)
     records.append(row)
     records.sort(key=lambda item: (_timestamp(item["observed_time"]), item["event_key"][1:]))
-    state = _state(records, scope, _timestamp(observed_time), directory)
+    state = _state(records, scope, _timestamp(observed_time), directory, events, event_key)
     old_decisions = [item for item in _rows(db, "decisions", run_id, lane, sid) if item["scope"] == scope]
     old_decisions.sort(key=lambda item: (_timestamp(item["observed_time"]), item["event_key"][1:]))
     previous = old_decisions[-1]["decision"] if old_decisions else None
@@ -161,7 +184,9 @@ def apply_result(db, run_id: str, lane: str, packet: dict, result: dict, directo
         decision["status"] = "review"
         decision["gaps"] = ["unclear_facts"] if state["unclear"] else ["conflicting_facts"]
     elif state["sensitive"] and len(state["candidate_ids"]) == 1:
-        if any(fact["label"] == "asserted" for fact in observations):
+        new_sensitive_disclosure = any(fact["label"] == "asserted" and fact["attribute"] == "diagnosis" for fact in observations)
+        completes_linkage = not before["sensitive"] or len(before["candidate_ids"]) != 1
+        if new_sensitive_disclosure or completes_linkage:
             authorization = _authorization(events, scope, row)
             decision["authorization_evidence_ids"] = sorted(event["id"] for event in authorization)
             allowed = {event["payload"]["allowed"] for event in authorization}
@@ -203,27 +228,20 @@ def snapshot(db, run_id: str, lane: str, scenario_id: str) -> dict:
         for scope_key in sorted({canonical_json(row["scope"]) for row in records}):
             scope = json.loads(scope_key)
             directory = next(row["directory"] for row in reversed(records) if row["scope"] == scope)
-            scopes.append(_state(records, scope, at, directory))
+            scopes.append(_state(records, scope, at, directory, events, _event_key(events[-1])))
     decisions = _rows(db, "decisions", run_id, lane, scenario_id)
     decisions.sort(key=lambda row: (_timestamp(row["observed_time"]), row["event_key"][1:]))
     gaps = []
+    coverage_scopes = [_scope(row) for row in scopes]
+    # A scope has no rule version until its first classification arrives.
     for event in events:
-        if event["type"] != "message" or event["payload"]["direction"] != "outgoing":
-            continue
-        delivered = any(receipt["type"] == "delivery" and receipt["payload"]["message_id"] == event["id"]
-                        and receipt["payload"]["delivered"] and receipt["recipient"] == event["recipient"]
-                        and receipt["subject_ref"] == event["subject_ref"] for receipt in events)
-        classifications = [row for row in records if row["packet"]["source_message_id"] == event["id"]]
-        if not delivered:
-            gaps.append({"source_message_id": event["id"], "reason": "missing_delivery"})
-        elif not any(row["packet"]["current_message"].get("delivery") for row in classifications):
-            gaps.append({"source_message_id": event["id"], "reason": "missing_classification"})
-        for row in classifications:
-            for reason in row["gaps"]:
-                if reason != "missing_delivery" or not delivered:
-                    gap = {"source_message_id": event["id"], "reason": reason}
-                    if gap not in gaps:
-                        gaps.append(gap)
+        if not any(scope[:2] == [event["recipient"], event["subject_ref"]] for scope in coverage_scopes):
+            coverage_scopes.append([event["recipient"], event["subject_ref"], None])
+    if events:
+        for scope in coverage_scopes:
+            for gap in _coverage_gaps(events, records, scope, at, _event_key(events[-1])):
+                if gap not in gaps:
+                    gaps.append(gap)
     return {"run_id": run_id, "scenario_id": scenario_id, "lane": lane,
             "events": events, "results": [{"packet": row["packet"], "result": row["result"]} for row in records],
             "decisions": [row["decision"] for row in decisions], "scopes": scopes, "gaps": gaps,

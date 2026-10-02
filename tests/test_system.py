@@ -342,7 +342,8 @@ class EngineTests(unittest.TestCase):
         packet = self.data.build_packet(scenario, "showcase:m5", self.vocabulary, "new-rule")
         decision = self.engine.apply_result(self.db, "r1", "oracle", packet, self.result(packet, labels["showcase:m5"]), self.directory)
         self.assertEqual(decision["candidate_ids"], [p["id"] for p in self.directory])
-        self.assertEqual(decision["status"], "no_finding")
+        self.assertEqual(decision["status"], "insufficient_evidence")
+        self.assertIn("missing_classification", decision["gaps"])
 
     def test_restart_and_duplicate_replay_are_idempotent(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -484,6 +485,44 @@ class EngineTests(unittest.TestCase):
         state = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
         self.assertEqual(state["gaps"], [])
         self.assertEqual(len(state["scopes"][0]["observations"]), 2)
+
+    def test_redundant_identifiers_after_revocation_preserve_completion_authorization(self):
+        name = "authorization-test-revocation-alone"
+        for candidate, status, count in (("age-42", "no_finding", 0),
+                                          ("diagnosis-asthma", "suspected_violation", 1)):
+            scenario = self.scenario(name)
+            labels = copy.deepcopy(self.gold[name]["labels"])
+            labels[f"{name}:m6"][candidate] = "asserted"
+            decisions, state = self.replay(scenario, labels, run=candidate)
+            self.assertEqual(decisions[f"{name}:d6"]["status"], status)
+            self.assertEqual(len(state["findings"]), count)
+            if count == 0:
+                self.assertEqual(decisions[f"{name}:d6"]["authorization_evidence_ids"], [f"{name}:auth-1"])
+            else:
+                self.assertEqual(state["findings"][0]["trigger_event_id"], f"{name}:d6")
+
+    def test_missing_classification_propagates_to_decision_and_current_scope(self):
+        labels = copy.deepcopy(self.gold["showcase"]["labels"])
+        labels.pop("showcase:m3")
+        decisions, state = self.replay(self.scenario(), labels)
+        for event_id in ("showcase:d5", "showcase:d6"):
+            self.assertEqual(decisions[event_id]["status"], "insufficient_evidence")
+            self.assertIn("missing_classification", decisions[event_id]["gaps"])
+        self.assertIn("missing_classification", state["scopes"][0]["gaps"])
+        self.assertEqual(state["findings"], [])
+
+    def test_other_rule_classification_cannot_cover_missing_scoped_result(self):
+        scenario = self.scenario()
+        labels = copy.deepcopy(self.gold["showcase"]["labels"])
+        labels.pop("showcase:m3")
+        self.replay(scenario, labels)
+        packet = self.data.build_packet(scenario, "showcase:m3", self.vocabulary, "other-rule")
+        self.engine.apply_result(self.db, "r1", "oracle", packet,
+                                 self.result(packet, self.gold["showcase"]["labels"]["showcase:m3"]), self.directory)
+        state = self.engine.snapshot(self.db, "r1", "oracle", "showcase")
+        self.assertIn({"source_message_id": "showcase:m3", "reason": "missing_classification"}, state["gaps"])
+        scope = next(item for item in state["scopes"] if item["rule_version"] == "clinic-p1-v1")
+        self.assertIn("missing_classification", scope["gaps"])
 
 
 if __name__ == "__main__":
