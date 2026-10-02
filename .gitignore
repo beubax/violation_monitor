@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 .env
 runs/
+work/
+*.sqlite
+*.sqlite3
+.env.*

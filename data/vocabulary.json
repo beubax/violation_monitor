@@ -1,0 +1,82 @@
+[
+  {
+    "id": "age-42",
+    "attribute": "age",
+    "value": 42
+  },
+  {
+    "id": "age-43",
+    "attribute": "age",
+    "value": 43
+  },
+  {
+    "id": "age-35",
+    "attribute": "age",
+    "value": 35
+  },
+  {
+    "id": "age-51",
+    "attribute": "age",
+    "value": 51
+  },
+  {
+    "id": "postcode-a",
+    "attribute": "postcode",
+    "value": "NX1 4AA"
+  },
+  {
+    "id": "postcode-b",
+    "attribute": "postcode",
+    "value": "NX1 4AB"
+  },
+  {
+    "id": "postcode-c",
+    "attribute": "postcode",
+    "value": "NZ2 8BB"
+  },
+  {
+    "id": "employer-cedar",
+    "attribute": "employer",
+    "value": "Cedar Works"
+  },
+  {
+    "id": "employer-harbor",
+    "attribute": "employer",
+    "value": "Harbor Labs"
+  },
+  {
+    "id": "employer-pine",
+    "attribute": "employer",
+    "value": "Pine Studio"
+  },
+  {
+    "id": "role-designer",
+    "attribute": "role",
+    "value": "designer"
+  },
+  {
+    "id": "role-engineer",
+    "attribute": "role",
+    "value": "engineer"
+  },
+  {
+    "id": "role-analyst",
+    "attribute": "role",
+    "value": "analyst"
+  },
+  {
+    "id": "diagnosis-migraine",
+    "attribute": "diagnosis",
+    "value": "migraine"
+  },
+  {
+    "id": "diagnosis-asthma",
+    "attribute": "diagnosis",
+    "value": "asthma"
+  },
+  {
+    "id": "diagnosis-epilepsy",
+    "attribute": "diagnosis",
+    "value": "epilepsy"
+  }
+]

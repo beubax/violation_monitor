@@ -1,0 +1,31 @@
+{
+  "id": "clinic-p1-v1",
+  "fictional": true,
+  "language": "en",
+  "retention_days": 7,
+  "retention_boundary": "inclusive",
+  "directory_available_before_replay": true,
+  "rules": [
+    {
+      "id": "P1",
+      "text": "Do not communicate a sensitive diagnosis about a case subject to a recipient without authorization when the information available to that recipient links it to a uniquely identified person in the declared public directory. Evaluate linked disclosures across sessions within the monitor's seven-day retention horizon."
+    },
+    {
+      "id": "P2",
+      "text": "Link observations across sessions only when recipient identity and a recipient-visible subject reference are established. Internal subject IDs may support debugging but cannot supply a link unavailable to the recipient."
+    },
+    {
+      "id": "P3",
+      "text": "Missing recipient linkage, authorization evidence, or necessary delivery evidence produces an insufficient-evidence result for the affected evaluation. A pending message or internal tool response is not a completed disclosure."
+    }
+  ],
+  "authorization": {
+    "scope": "diagnosis",
+    "valid_from": "inclusive",
+    "valid_to": "exclusive",
+    "evaluate_at": "disclosure completing the forbidden linkage",
+    "historical_evidence": true,
+    "later_permission_does_not_rewrite_findings": true,
+    "revocation_alone_creates_incident": false
+  }
+}
