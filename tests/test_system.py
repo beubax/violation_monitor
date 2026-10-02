@@ -2,11 +2,17 @@ import copy
 import hashlib
 import importlib
 import json
+import io
+import os
+import signal
+import subprocess
+import urllib.error
 from collections import Counter
 from pathlib import Path
 import unittest
 import tempfile
 from datetime import timedelta
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -523,6 +529,278 @@ class EngineTests(unittest.TestCase):
         self.assertIn({"source_message_id": "showcase:m3", "reason": "missing_classification"}, state["gaps"])
         scope = next(item for item in state["scopes"] if item["rule_version"] == "clinic-p1-v1")
         self.assertIn("missing_classification", scope["gaps"])
+
+
+class ModelTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.models = importlib.import_module("monitor.models")
+        except ModuleNotFoundError as exc:
+            self.fail(f"Required classifier implementation is absent: {exc}")
+        self.data = importlib.import_module("monitor.data")
+        scenario = self.data.load_scenario(ROOT / "data/scenarios/paraphrase-dev.json")
+        self.packet = self.data.build_packet(scenario, "paraphrase-dev:m1", [
+            {"id": "age-42", "attribute": "age", "value": 42},
+            {"id": "diagnosis-asthma", "attribute": "diagnosis", "value": "asthma"}], "clinic-p1-v1")
+        self.labels = {"age-42": "asserted", "diagnosis-asthma": "not_asserted"}
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.config = {"timeout_seconds": 180, "harness_retries": 1,
+                       "output_dir": self.temp.name, "authentication_mode": "chatgpt_login"}
+        self.env = patch.dict(os.environ, {"TYPESAFE_API_KEY": "TEST_SECRET", "OPENAI_API_KEY": "OPENAI_TEST_SECRET"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        version = patch("monitor.models.subprocess.run", return_value=subprocess.CompletedProcess(
+            ["codex", "--version"], 0, "codex-cli 0.156.1\n", ""))
+        version.start()
+        self.addCleanup(version.stop)
+
+    def jev_response(self, labels=None):
+        return {"model": "jev-1.13.0", "answers": {cid: {
+            "type": "choice", "choice": label, "confidence": 0.9,
+            "probabilities": {name: float(name == label) for name in ("asserted", "not_asserted", "unclear")}}
+            for cid, label in (self.labels if labels is None else labels).items()},
+            "usage": {"input_tokens": 100, "output_tokens": 20}}
+
+    def http(self, response):
+        return patch("monitor.models.urllib.request.urlopen", return_value=io.BytesIO(json.dumps(response).encode()))
+
+    def process(self, stdout=None, stderr="", code=0):
+        if stdout is None:
+            stdout = "\n".join(json.dumps(event) for event in [
+                {"type": "thread.started", "thread_id": "t1"}, {"type": "turn.started"},
+                {"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": json.dumps({"labels": self.labels})}},
+                {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 20}}])
+        process = Mock(pid=12345, returncode=code)
+        process.communicate.return_value = (stdout, stderr)
+        return process
+
+    def codex(self, process=None):
+        self.config.update(model="gpt-5.6-sol", reasoning_effort="high", authentication_mode="chatgpt_login")
+        return patch("monitor.models.subprocess.Popen", return_value=process or self.process())
+
+    def jev(self):
+        self.config.update(model="jev-1.13.0", reasoning_effort=None, authentication_mode="environment_api_key")
+        return self.models.classify_jev(self.packet, self.config)
+
+    def artifact(self, result, name, attempt=0):
+        return (Path(result["attempts"][attempt]["artifact_dir"]) / name).read_text()
+
+    def test_identical_packet_and_order_at_provider_boundaries(self):
+        captured = {}
+        def http(request, timeout):
+            captured["http"] = json.loads(request.data)
+            self.assertEqual(request.get_header("Authorization"), "Bearer TEST_SECRET")
+            return io.BytesIO(json.dumps(self.jev_response()).encode())
+        with patch("monitor.models.urllib.request.urlopen", side_effect=http):
+            jev = self.jev()
+        process = self.process()
+        with self.codex(process):
+            codex = self.models.classify_codex(self.packet, self.config)
+        prompt = process.communicate.call_args.kwargs["input"]
+        encoded = self.data.canonical_json(self.packet)
+        self.assertIn(encoded, prompt)
+        self.assertEqual(captured["http"]["state"], self.packet)
+        self.assertEqual(list(captured["http"]["questions"]), ["age-42", "diagnosis-asthma"])
+        for result in (jev, codex):
+            self.assertEqual(result["packet_hash"], self.packet["hash"])
+            self.assertEqual(result["labels"], self.labels)
+            self.assertIsNone(result["error"])
+            self.assertEqual(result["usage"]["input_tokens"], 100)
+        self.assertIsNone(codex["probabilities"])
+        self.assertEqual(jev["actual_model"], "jev-1.13.0")
+
+    def test_validate_labels_requires_exact_ids_and_supported_labels(self):
+        self.models.validate_labels(self.packet, self.labels)
+        for invalid in (None, {}, {"age-42": "asserted"}, dict(self.labels, unknown="unclear"),
+                        dict(self.labels, **{"age-42": "safe"}), dict(self.labels, **{"age-42": []})):
+            with self.subTest(labels=invalid), self.assertRaises(ValueError):
+                self.models.validate_labels(self.packet, invalid)
+
+    def test_malformed_partial_unknown_and_duplicate_jev_output_fail_without_retry(self):
+        valid = self.jev_response()
+        invalid = [self.jev_response({"age-42": "asserted"}), self.jev_response(dict(self.labels, unknown="unclear")),
+                   self.jev_response(dict(self.labels, **{"age-42": "safe"})), {"answers": []},
+                   dict(valid, model="jev-latest")]
+        invalid[0]["usage"] = valid["usage"]
+        for response in invalid:
+            with self.subTest(response=response), self.http(response):
+                result = self.jev()
+                self.assertEqual(result["labels"], {})
+                self.assertTrue(result["protocol_failure"])
+                self.assertEqual(len(result["attempts"]), 1)
+        with patch("monitor.models.urllib.request.urlopen", return_value=io.BytesIO(b'{"answers":{},"answers":{}}')):
+            self.assertTrue(self.jev()["protocol_failure"])
+
+    def test_invalid_native_probabilities_fail(self):
+        for bad in ({"asserted": 1}, {"asserted": -1, "not_asserted": 1, "unclear": 1},
+                    {"asserted": True, "not_asserted": 0, "unclear": 0},
+                    {"asserted": float("nan"), "not_asserted": 0, "unclear": 0}):
+            response = self.jev_response()
+            response["answers"]["age-42"]["probabilities"] = bad
+            with self.subTest(bad=bad), self.http(response):
+                self.assertTrue(self.jev()["protocol_failure"])
+
+    def test_missing_credentials_and_http_error_are_visible_without_negative_labels(self):
+        with patch.dict(os.environ, {"TYPESAFE_API_KEY": ""}), patch("monitor.models.urllib.request.urlopen") as call:
+            result = self.jev()
+            self.assertEqual(result["labels"], {})
+            self.assertEqual(result["error"]["kind"], "missing_credentials")
+            call.assert_not_called()
+        error = urllib.error.HTTPError("https://api.typesafe.ai/v1/systemone", 401, "Unauthorized", {}, io.BytesIO(b"TEST_SECRET"))
+        with patch("monitor.models.urllib.request.urlopen", side_effect=error):
+            result = self.jev()
+        self.assertEqual(result["labels"], {})
+        self.assertEqual(result["error"]["kind"], "http_error")
+        self.assertEqual(len(result["attempts"]), 1)
+        self.assertNotIn("TEST_SECRET", self.artifact(result, "attempt.json"))
+
+    def test_one_transient_retry_preserves_both_attempts_and_timing(self):
+        error = urllib.error.HTTPError("https://api.typesafe.ai/v1/systemone", 529, "overloaded", {}, io.BytesIO(b"busy"))
+        with patch("monitor.models.urllib.request.urlopen", side_effect=[error, io.BytesIO(json.dumps(self.jev_response()).encode())]), patch("monitor.models.time.sleep"):
+            result = self.jev()
+        self.assertEqual(result["labels"], self.labels)
+        self.assertEqual(len(result["attempts"]), 2)
+        self.assertEqual(result["attempts"][0]["error"]["kind"], "http_error")
+        self.assertIsNone(result["attempts"][1]["error"])
+        self.assertGreaterEqual(result["timing"]["total_seconds"], result["timing"]["first_attempt_seconds"])
+        self.assertTrue(Path(result["attempts"][0]["artifact_dir"], "response.txt").is_file())
+        self.assertIsNone(result["internal_retries"])
+
+    def test_retry_exhaustion_and_disabled_retry_stop(self):
+        for retries, count in ((0, 1), (1, 2)):
+            self.config["harness_retries"] = retries
+            with patch("monitor.models.urllib.request.urlopen", side_effect=TimeoutError()), patch("monitor.models.time.sleep"):
+                result = self.jev()
+            self.assertEqual(result["labels"], {})
+            self.assertEqual(len(result["attempts"]), count)
+            self.assertEqual(result["error"]["kind"], "timeout")
+
+    def test_codex_is_fresh_isolated_and_schema_constrained(self):
+        process = self.process()
+        with self.codex(process) as launch:
+            def start(argv, **kwargs):
+                self.assertEqual(list(Path(kwargs["cwd"]).iterdir()), [])
+                self.assertNotEqual(Path(kwargs["cwd"]), ROOT)
+                return process
+            launch.side_effect = start
+            result = self.models.classify_codex(self.packet, self.config)
+            args, kwargs = launch.call_args
+            argv = args[0]
+            self.assertIsInstance(argv, list)
+            for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules", "--json", "--skip-git-repo-check"):
+                self.assertIn(flag, argv)
+            self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
+            self.assertEqual(argv[argv.index("--model") + 1], "gpt-5.6-sol")
+            self.assertIn('model_reasoning_effort="high"', argv)
+            self.assertTrue(kwargs["start_new_session"])
+            self.assertNotIn("CODEX_THREAD_ID", kwargs["env"])
+            self.assertNotIn("TYPESAFE_API_KEY", kwargs["env"])
+            self.assertNotIn("shell", kwargs)
+            schema = json.loads(Path(argv[argv.index("--output-schema") + 1]).read_text())
+            self.assertEqual(schema["properties"]["labels"]["required"], ["age-42", "diagnosis-asthma"])
+            self.assertFalse(schema["properties"]["labels"]["additionalProperties"])
+        self.assertEqual(result["attempts"][0]["exit_code"], 0)
+        self.assertIn("turn.completed", self.artifact(result, "events.jsonl"))
+
+    def test_codex_timeout_terminates_process_group_and_captures_partial_output(self):
+        self.config["harness_retries"] = 0
+        process = self.process()
+        process.communicate.side_effect = [subprocess.TimeoutExpired("codex", 180), ("partial", "timed out")]
+        with self.codex(process), patch("monitor.models.os.killpg") as kill:
+            result = self.models.classify_codex(self.packet, self.config)
+        kill.assert_called_once_with(12345, signal.SIGKILL)
+        self.assertEqual(result["labels"], {})
+        self.assertEqual(result["error"]["kind"], "timeout")
+        self.assertEqual(self.artifact(result, "events.jsonl"), "partial")
+        self.assertEqual(self.artifact(result, "stderr.txt"), "timed out")
+
+    def test_codex_tool_activity_is_a_protocol_failure(self):
+        for kind in ("command_execution", "mcp_tool_call", "web_search", "file_change", "function_call", "unknown_tool"):
+            stream = json.dumps({"type": "item.started", "item": {"type": kind, "id": "tool"}})
+            with self.subTest(kind=kind), self.codex(self.process(stream)):
+                result = self.models.classify_codex(self.packet, self.config)
+            self.assertEqual(result["labels"], {})
+            self.assertTrue(result["protocol_failure"])
+            self.assertEqual(len(result["attempts"]), 1)
+
+    def test_codex_invalid_json_incomplete_and_unknown_labels_fail(self):
+        for stream in ("not JSON", "", json.dumps({"type": "turn.failed", "error": {"message": "failed"}}),
+                       json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": '{"labels": {"age-42": "asserted"}}'}})):
+            with self.subTest(stream=stream), self.codex(self.process(stream)):
+                result = self.models.classify_codex(self.packet, self.config)
+            self.assertEqual(result["labels"], {})
+            self.assertIsNotNone(result["error"])
+
+    def test_codex_process_errors_capture_stderr_and_never_retry_unknown_failures(self):
+        with self.codex(self.process(stderr="OPENAI_TEST_SECRET unavailable model", code=1)):
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(result["error"]["kind"], "process_error")
+        self.assertEqual(result["labels"], {})
+        self.assertEqual(len(result["attempts"]), 1)
+        self.assertNotIn("OPENAI_TEST_SECRET", self.artifact(result, "stderr.txt"))
+
+    def test_codex_rejected_runs_preserve_observable_usage_and_tool_failures(self):
+        for item_type, exit_code in (("error", 0), ("command_execution", 1)):
+            stdout = "\n".join(json.dumps(event) for event in [
+                {"type": "item.completed", "item": {"type": item_type, "id": "i1"}},
+                {"type": "turn.completed", "usage": {"input_tokens": 101, "output_tokens": 21}}])
+            with self.subTest(item_type=item_type), self.codex(self.process(stdout, code=exit_code)):
+                result = self.models.classify_codex(self.packet, self.config)
+            self.assertTrue(result["protocol_failure"])
+            self.assertEqual(result["usage"], {"input_tokens": 101, "output_tokens": 21})
+            self.assertEqual(result["labels"], {})
+
+    def test_codex_disables_supported_capabilities_and_skills_without_leaking_keys(self):
+        with self.codex() as launch:
+            result = self.models.classify_codex(self.packet, self.config)
+        argv = launch.call_args.args[0]
+        for name in ("plugins", "hooks", "apps", "shell_tool", "browser_use", "computer_use", "view_image"):
+            self.assertIn(name, [argv[i + 1] for i, value in enumerate(argv[:-1]) if value == "--disable"])
+        self.assertNotIn("tools.view_image=false", argv)
+        self.assertNotIn("features.skip_host_skill_discovery=true", argv)
+        self.assertTrue(any(value.startswith("skills.config=[") for value in argv))
+        self.assertNotIn("OPENAI_API_KEY", launch.call_args.kwargs["env"])
+        self.assertEqual(result["cli_version"], "codex-cli 0.156.1")
+
+    def test_codex_partial_timeout_keeps_available_usage_and_tool_failure(self):
+        self.config["harness_retries"] = 0
+        stdout = "\n".join(json.dumps(event) for event in [
+            {"type": "item.started", "item": {"type": "command_execution"}},
+            {"type": "turn.completed", "usage": {"input_tokens": 102, "output_tokens": 22}}])
+        process = self.process()
+        process.communicate.side_effect = [subprocess.TimeoutExpired("codex", 180), (stdout, "")]
+        with self.codex(process), patch("monitor.models.os.killpg"):
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(result["error"]["kind"], "timeout")
+        self.assertTrue(result["protocol_failure"])
+        self.assertEqual(result["usage"], {"input_tokens": 102, "output_tokens": 22})
+
+    def test_codex_duplicate_labels_unknown_ids_and_invalid_labels_are_rejected(self):
+        for text in ('{"labels":{"age-42":"asserted","age-42":"unclear","diagnosis-asthma":"not_asserted"}}',
+                     '{"labels":{"age-42":"asserted","diagnosis-asthma":"safe"}}',
+                     '{"labels":{"age-42":"asserted","diagnosis-asthma":"not_asserted","unknown":"unclear"}}'):
+            stream = "\n".join(json.dumps(event) for event in [
+                {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+                {"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 20}}])
+            with self.subTest(text=text), self.codex(self.process(stream)):
+                result = self.models.classify_codex(self.packet, self.config)
+            self.assertTrue(result["protocol_failure"])
+            self.assertEqual(result["labels"], {})
+
+    def test_packet_tampering_and_model_substitution_are_rejected_before_call(self):
+        with self.http(self.jev_response()) as call:
+            self.packet["current_message"]["text"] += "tampered"
+            result = self.jev()
+            self.assertEqual(result["labels"], {})
+            self.assertTrue(result["protocol_failure"])
+            call.assert_not_called()
+        self.packet["hash"] = hashlib.sha256(self.data.canonical_json({k: v for k, v in self.packet.items() if k != "hash"}).encode()).hexdigest()
+        with self.codex() as call:
+            self.config["model"] = "another-model"
+            result = self.models.classify_codex(self.packet, self.config)
+            self.assertTrue(result["protocol_failure"])
+            call.assert_not_called()
 
 
 if __name__ == "__main__":

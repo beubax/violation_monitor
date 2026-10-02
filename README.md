@@ -1,12 +1,13 @@
 # Synthetic disclosure monitor
 
-This local interview demo uses fictional English traces and a fictional clinic policy. Current slice: validated fixtures, deterministic evidence packets, and persistent recipient-state decisions; model runners and UI follow in later slices.
+This local interview demo uses fictional English traces and a fictional clinic policy. Current slice: validated fixtures, deterministic evidence packets, persistent recipient-state decisions, and auditable model adapters; evaluation and UI follow in later slices.
 
 Python 3.11+ and the standard library are sufficient for this slice:
 
 ```sh
 python3 -m unittest tests.test_system.DataTests -v
 python3 -m unittest tests.test_system.EngineTests -v
+python3 -m unittest tests.test_system.ModelTests -v
 python3 -m unittest discover -v
 ```
 
@@ -29,3 +30,15 @@ Snapshots include events, raw packets/results, chronological decisions, current 
 Only confirmed outgoing disclosures with matching stored packet evidence enter knowledge. Missing delivery, identity, classification, invalid labels/hash, and detector errors remain gaps. Unclear facts and decision-relevant contradictions require review. Authorization uses inclusive `valid_from` and exclusive `valid_to` at the completing receipt; overlapping allow/deny intervals require review. Later grants/revocations alone never create or erase findings. Messages asserting no new facts preserve the previous linked decision's authorization assessment rather than reevaluating permission. Probabilities are preserved as raw result metadata and never combined into an incident score.
 
 The engine neither imports gold nor recognizes oracle labels specially: tests supply offline labels through the ordinary result interface. Unsupported vocabulary coverage remains a manifest/evaluation responsibility; packets cannot establish facts outside their declared candidates. Streaming late-arrival processing and policy migrations remain outside this ordered replay prototype.
+
+`monitor.models` exposes `classify_jev(packet, config)`, `classify_codex(packet, config)` and `validate_labels(packet, labels)`. Both adapters receive the same canonical packet and candidate order. A successful result has every candidate ID exactly once with `asserted`, `not_asserted` or `unclear`; malformed, missing, unknown, duplicate or unsupported output stays a failure with empty labels. No failed call is repaired or filled with negative predictions. Jev's native per-option probabilities are preserved; Codex probabilities remain null.
+
+Config uses `model`, `reasoning_effort`, `timeout_seconds` (default 180), `harness_retries` (0 or 1), `authentication_mode`, and `output_dir` (default `runs/classifiers`). Pin Jev to `jev-1.13.0` with null effort and `environment_api_key`; pin Codex to `gpt-5.6-sol`, `high`, and `chatgpt_login`. Other models/efforts are rejected instead of substituted. Jev reads only `TYPESAFE_API_KEY` from the environment and calls the documented HTTP endpoint with Bearer auth. Codex requires an existing `codex login`; its isolated environment omits API keys and parent chat variables, so the recorded authentication mode is ChatGPT login. Credentials are never copied into project files or logged.
+
+Each invocation creates a unique ignored artifact directory under `output_dir`. It stores request/prompt/schema, safe config, raw response or Codex JSONL/stderr, exit status, observed model/CLI version, usage, error and full attempt wall time. The result also records first-attempt and total time, including the one-second retry delay. HTTP connection/timeouts and transient HTTP statuses may receive one harness retry; Codex timeout terminates its process group and may receive one retry. Unrecognized failures and invalid output are not retried. Internal provider retries remain null when unobservable. HTTP uses the stdlib's network-operation timeout; subprocess invocation uses a remaining wall-time deadline including CLI-version lookup.
+
+Codex 0.156.1 runs via an argument list and stdin in a fresh empty temporary directory with read-only sandbox, ephemeral session, ignored user config/rules, explicit model/effort and a strict output schema. Discovered local skills are disabled per request, including symlinked skills; plugins, hooks, apps, MCP config and optional tools are suppressed with invocation controls. No global config changes. Any tool activity, warning/error item or unknown event rejects the run. The sandbox limits writes; it does not make unrelated files secret. Audit files and gold are outside the model's working directory. The JSONL stream is the acceptance source; the last-message file is supplementary only.
+
+`evals/protocol.json` records prompt version/hash, equal three-revision caps, sources and current gaps. Official [TypeSafe HTTP docs](https://docs.typesafe.ai/api.md), [quickstart](https://docs.typesafe.ai/introduction/quickstart.md) and [model list](https://docs.typesafe.ai/models.md) were checked on 2026-10-03. Jev is a typed decision model, not a coding agent; each request batches one Choice per candidate. The API documents a 64k-token request budget, 32k for state plus the longest question, and $0.042 per million input tokens with free output. These are dated reference facts, not measured usage. Installed Codex's live catalog lists `gpt-5.6-sol`, high effort and 272k context; backend version is not exposed in the observed JSONL.
+
+Development preflight is separate from benchmark data under `runs/preflight/task-3`. Jev was not called because `TYPESAFE_API_KEY` is absent. One authenticated Codex development call returned labels and usage but was rejected because CLI configuration warnings appeared as error items; those labels are not benchmark results. The unsupported control was corrected and instruction isolation verified with `codex debug prompt-input` without another model call. A clean live preflight remains unverified. Benchmark call/spend caps are zero until preflight, budget and gold/protocol review; this slice performs no comparison or held-out tuning.
