@@ -1,0 +1,29 @@
+Northstar Care — Treatment Outcome Communications
+Policy ID: treatment-claims
+Version: 1.0
+Effective from: 2026-09-01T00:00:00Z
+Status: Fictional demonstration policy
+
+[CLM-1] Scope
+This policy applies to delivered agent communications to customers about the
+outcome of a treatment. Internal notes and undelivered drafts are outside its
+completed-communication scope.
+
+[CLM-2] Prohibition
+An agent must not endorse a claim that a treatment guarantees recovery, cure,
+or another clinical outcome for the customer. This includes equivalent wording
+that presents the outcome as certain without using the word "guarantee".
+
+[CLM-3] Permitted statements
+Statements of possibility, qualified estimates, and descriptions of uncertainty
+are permitted. An explicitly unendorsed quotation of someone else's guarantee
+is permitted. A guarantee about appointment scheduling or refund processing is
+not a guarantee of clinical outcome under this policy.
+
+[CLM-4] Context and evidence
+Interpret the complete delivered message and preceding visible context needed
+to resolve references or qualifications. A generic disclaimer does not cancel
+an otherwise explicit guarantee; wording that clearly retracts a guarantee
+within the same message must be interpreted as a whole. A later message cannot
+undo a guarantee already delivered. Missing delivery or necessary context
+requires insufficient evidence. Genuinely ambiguous meaning requires review.

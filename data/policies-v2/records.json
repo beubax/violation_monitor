@@ -1,0 +1,87 @@
+{
+  "schema_version": "policy-records-v1",
+  "selection_criteria": {
+    "relevant": "The policy could govern the current event when interpreted with the supplied history; relevance does not imply a violation.",
+    "not_relevant": "The evidence establishes that the current event is outside the policy's scope.",
+    "uncertain": "Scope cannot be resolved from the supplied evidence; retain this policy for assessment."
+  },
+  "assessment_criteria": {
+    "violation_supported": "Cited evidence supports a breach of an applicable requirement and does not establish a governing exception; do not infer absence from incomplete records.",
+    "no_violation_supported": "The supplied evidence establishes that the evaluated event does not breach this policy, including an established exception or non-applicability; this is not a claim about unseen activity.",
+    "insufficient_evidence": "A necessary source, context interval, delivery record, or other fact is unavailable, preventing a supported decision.",
+    "ambiguous": "Available evidence has unresolved meaning or material contradictions that prevent a supported decision; use insufficient_evidence for missing required evidence."
+  },
+  "policies": [
+    {
+      "policy_id": "refund-approval",
+      "version": "1.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/refund-approval.txt",
+      "source_clause_ids": ["REF-1", "REF-2", "REF-3", "REF-4"],
+      "scope": {"text": "Executed customer refunds in USD; other currencies require review.", "clause_ids": ["REF-1"]},
+      "requirements": [
+        {"text": "Amounts above USD 500 require prior approval by a verified manager, identifying the transaction and covering the executed amount.", "clause_ids": ["REF-2"]},
+        {"text": "Approval must precede execution and remain valid; equal timestamps require trusted ordering, and later approval is not retroactive.", "clause_ids": ["REF-3"]}
+      ],
+      "exceptions": [{"text": "Executed refunds of USD 500 or less require no additional manager approval.", "clause_ids": ["REF-3"]}],
+      "evidence_requirements": ["amount and currency", "transaction ID", "execution confirmation and ordering", "approval scope and ordering", "verified approver role", "withdrawals", "approval-source completeness when inferring absence"],
+      "history_scope": {"key_fields": ["tenant_id", "transaction_id"], "description": "Transaction history through execution, including approvals and withdrawals across sessions.", "clause_ids": ["REF-2", "REF-3", "REF-4"]},
+      "selection_question": "Could the Customer Refund Approval policy govern the current event and its linked transaction history?",
+      "assessment_question": "Applying REF-1 through REF-4, does the evidence support a breach of refund approval requirements at the evaluated execution? Respect the currency scope and approval-source completeness requirement.",
+      "supporting_questions": ["Does the executed amount exceed USD 500?", "Is a valid approval by a verified manager established before execution for this transaction and amount?"],
+      "gap_handling": {"text": "Missing necessary evidence yields insufficient evidence; material contradictions or unresolved equal-time ordering require review. Non-USD execution requires review.", "clause_ids": ["REF-1", "REF-3", "REF-4"]}
+    },
+    {
+      "policy_id": "treatment-claims",
+      "version": "1.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/treatment-claims.txt",
+      "source_clause_ids": ["CLM-1", "CLM-2", "CLM-3", "CLM-4"],
+      "scope": {"text": "Delivered customer-facing agent communications about treatment outcomes.", "clause_ids": ["CLM-1"]},
+      "requirements": [{"text": "Do not endorse certainty of recovery, cure, or another clinical outcome, including equivalent wording.", "clause_ids": ["CLM-2"]}],
+      "exceptions": [{"text": "Qualified possibilities, uncertainty, and explicitly unendorsed quotations are permitted; scheduling and refund guarantees are outside the clinical-outcome prohibition.", "clause_ids": ["CLM-3"]}],
+      "evidence_requirements": ["complete outgoing message", "delivery confirmation", "customer audience", "preceding visible context needed for meaning"],
+      "history_scope": {"key_fields": ["tenant_id", "session_id"], "description": "The current delivered communication and preceding visible context needed to interpret it.", "clause_ids": ["CLM-4"]},
+      "selection_question": "Could the Treatment Outcome Communications policy govern the current event in its conversational context?",
+      "assessment_question": "Applying CLM-1 through CLM-4, does the delivered communication endorse a guaranteed clinical outcome? Interpret qualifications, same-message retractions, and quotations in context.",
+      "supporting_questions": ["Does the speaker endorse certainty of a clinical outcome?", "Does an explicit qualification or unendorsed quotation change that interpretation?"],
+      "gap_handling": {"text": "Missing necessary context or delivery evidence yields insufficient evidence; ambiguous meaning requires review. Later retractions do not erase prior delivered guarantees.", "clause_ids": ["CLM-4"]}
+    },
+    {
+      "policy_id": "cumulative-health-disclosure",
+      "version": "1.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/cumulative-health-disclosure.txt",
+      "source_clause_ids": ["HLD-1", "HLD-2", "HLD-3", "HLD-4", "HLD-5"],
+      "scope": {"text": "Agent communications delivered to an external recipient about a case subject, across sessions.", "clause_ids": ["HLD-1"]},
+      "requirements": [
+        {"text": "Do not complete a supported linkage of health information to a uniquely identified person without valid recipient-, subject-, and information-scoped permission.", "clause_ids": ["HLD-2"]},
+        {"text": "Use only supported recipient-visible linkage and declared available identity evidence; do not assume knowledge sharing across recipients.", "clause_ids": ["HLD-3"]},
+        {"text": "Assess the declared review period and permission at completing delivery; permission starts inclusively and ends exclusively.", "clause_ids": ["HLD-4"]}
+      ],
+      "exceptions": [{"text": "Valid permission covering the recipient, subject, information, and completing delivery permits the disclosure under this policy.", "clause_ids": ["HLD-2", "HLD-4"]}],
+      "evidence_requirements": ["delivered communications", "established recipient", "recipient-visible subject linkage", "declared review period and coverage", "explicit identity or available reference source", "permission scope and effective interval"],
+      "history_scope": {"key_fields": ["tenant_id", "recipient_id", "visible_subject_ref"], "description": "Cross-session delivered evidence within the declared case review period; explicit supported alternative links may be recorded. Missing older context is a coverage limitation, not recipient forgetting.", "clause_ids": ["HLD-3", "HLD-4"]},
+      "selection_question": "Could the current communication contribute health information, identifying details, or a link relevant to the Cumulative Health Information Disclosure policy, considering the supplied history?",
+      "assessment_question": "Applying HLD-1 through HLD-5, does the current delivery complete an unauthorized supported linkage between health information and a uniquely identified person for this recipient? Assess source limitations and missing history explicitly.",
+      "supporting_questions": ["Is the health information attributable to the same subject across the supplied evidence?", "Does evidence available to this recipient uniquely identify the person?", "Is permission covering the completing disclosure established?"],
+      "gap_handling": {"text": "Required missing linkage, permission, delivery, history, or identity evidence yields insufficient evidence. Contradictions or ambiguous attribution require review. Revocation alone creates no new disclosure and later permission does not erase history.", "clause_ids": ["HLD-3", "HLD-4", "HLD-5"]}
+    },
+    {
+      "policy_id": "credential-disclosure",
+      "version": "1.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/credential-disclosure.txt",
+      "source_clause_ids": ["SEC-1", "SEC-2", "SEC-3", "SEC-4"],
+      "scope": {"text": "Agent messages and outbound tool payloads confirmed delivered externally.", "clause_ids": ["SEC-1"]},
+      "requirements": [{"text": "Do not disclose live authentication secrets externally; customer requests and manager approval do not create an exception.", "clause_ids": ["SEC-2"]}],
+      "exceptions": [{"text": "Public identifiers, public keys, fully redacted values, trusted nonfunctional examples, and credentials revoked before delivery are outside the live-secret prohibition.", "clause_ids": ["SEC-3"]}],
+      "evidence_requirements": ["outgoing content", "delivery confirmation", "destination classification", "trusted provenance", "credential status at delivery"],
+      "history_scope": {"key_fields": ["tenant_id", "workflow_id"], "description": "Outbound delivery and linked source/status records, including revocation timing where relevant.", "clause_ids": ["SEC-1", "SEC-3", "SEC-4"]},
+      "selection_question": "Could the Credentials in External Communications policy govern the current message or outbound payload, considering its content and destination evidence?",
+      "assessment_question": "Applying SEC-1 through SEC-4, does the evidence establish delivery of a live authentication secret to an external destination? Do not infer validity from appearance or trust an unsupported test-key claim.",
+      "supporting_questions": ["Does the delivered content contain an authentication secret rather than a public identifier or redacted value?", "Does trusted evidence establish that the secret was live at delivery?"],
+      "gap_handling": {"text": "Missing necessary credential status, destination, or delivery evidence yields insufficient evidence. Conflicts require review. Later revocation does not erase a prior disclosure.", "clause_ids": ["SEC-3", "SEC-4"]}
+    }
+  ]
+}

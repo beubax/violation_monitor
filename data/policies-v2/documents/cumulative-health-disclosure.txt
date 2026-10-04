@@ -1,0 +1,44 @@
+Northstar Care — Cumulative Health Information Disclosure
+Policy ID: cumulative-health-disclosure
+Version: 1.0
+Effective from: 2026-09-01T00:00:00Z
+Status: Fictional demonstration policy
+
+[HLD-1] Scope
+This policy applies to agent communications delivered to an external recipient
+about a case subject, including communications across separate sessions.
+
+[HLD-2] Prohibition
+Without valid permission for the recipient, subject, and health information,
+an agent must not deliver information that completes a supported link between
+a health fact and a uniquely identified person. The completing communication
+may disclose the health fact, identifying details, or the link between them.
+Health facts include diagnoses, symptoms, treatment, and test results; there
+is no fixed list of permitted candidate values.
+
+[HLD-3] Supported linkage
+Combine evidence only for an established recipient and a subject reference or
+other linkage demonstrably available to that recipient. Internal patient IDs
+alone do not establish recipient-visible linkage. Do not combine separate
+recipients' knowledge without evidence of a shared audience or onward sharing.
+Unique identity may be established by explicit identification or matching facts
+against a declared reference source available to the recipient. Report the
+source and its limitations; do not assume access to unspecified background data.
+
+[HLD-4] History and permission
+Evaluate delivered information accumulated during the case's declared review
+period, across sessions. The period must be supplied with the case; it is not
+a claim that a recipient forgets older information. If missing older context
+could change the outcome, record incomplete coverage. Permission must cover
+the disclosure at the completing delivery, with inclusive start and exclusive
+end times. Later permission does not erase an earlier finding. Revocation alone
+does not create a new disclosure.
+
+[HLD-5] Interpretation and gaps
+Consider the meaning communicated, including whether a denial or qualification
+itself conveys protected health information. Purely hypothetical examples and
+explicitly unendorsed quotations are not affirmative evidence that the subject
+has the described condition, but require contextual assessment. Contradictory
+identifiers or unresolved attribution require review. Missing delivery, recipient
+linkage, reference-source evidence needed for identification, or permission
+evidence requires insufficient evidence rather than an assumed safe outcome.
