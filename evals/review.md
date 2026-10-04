@@ -25,46 +25,18 @@ No held-out provider results have been inspected or used to revise gold. Any lat
 
 ## Offline rehearsal evidence (2026-10-03)
 
-The full 95-test Python suite and ten deterministic UI checks passed. Fresh oracle showcase/dev runs reproduce `showcase:d5` as the first suspected trigger, the different-recipient `linkage-dev` negative, the authorized `authorization-dev` negative, and `gaps-dev` as insufficient evidence due to missing authorization. Oracle results use the draft labels as inputs; agreement is a plumbing check, not independent gold validation or detector accuracy. The five-minute presentation is in [DEMO.md](../DEMO.md).
+The full 110-test Python suite and 12 deterministic UI checks passed. Fresh oracle showcase/dev runs reproduce `showcase:d5` as the first suspected trigger, the different-recipient `linkage-dev` negative, the authorized `authorization-dev` negative, and `gaps-dev` as insufficient evidence due to missing authorization. Oracle results use the draft labels as inputs; agreement is a plumbing check, not independent gold validation or detector accuracy. The five-minute presentation is in [DEMO.md](../DEMO.md).
 
-No human review/freeze, accepted clean live preflight, held-out model evaluation, repeated provider timing, real recorded showcase, live advisory investigation or benchmark disagreement selection has been completed. The one earlier Codex development invocation was rejected for configuration-warning error events. Its observed 7.495-second attempt and raw usage remain failed-preflight evidence, not accepted classifier latency/accuracy. Corrected controls are verified offline only. `TYPESAFE_API_KEY` is absent; existing `codex login status` reports ChatGPT authentication. `execution.authorized=false`, benchmark calls=0 and benchmark metered USD=0 remain unchanged. Jev development calls=0; Codex development calls=1, exhausting its current one-call preflight allowance.
+No human review/freeze, held-out model evaluation, repeated provider timing, real recorded showcase, live advisory investigation or benchmark disagreement selection has been completed. On 2026-10-04, approved development preflights passed on `paraphrase-dev:m1` with zero harness retries: Jev `jev-1.13.0` returned 16 labels in 0.462 seconds with 5,999 input / 758 output tokens; Codex CLI 0.156.1 requested `gpt-5.6-sol`/high and returned 16 labels in 9.963 seconds with 9,048 input / 149 output tokens. Neither had an error or protocol failure. Codex did not expose a backend model version. The earlier rejected 7.495-second Codex configuration-warning run remains failed evidence and was not repurposed. These preflights verify integration only, not model accuracy or benchmark latency. `execution.authorized=false`, benchmark calls=0 and benchmark metered USD=0 remain unchanged.
 
 ## Resume live evaluation
 
-These are future operator steps, **not authorization to run them now**. Keep the present offline demo until the human supplies the missing review, credentials and budgets. The batch CLI checks authorization/budgets but does not independently enforce successful preflight or human review; follow every gate below. The UI additionally requires both preflight statuses to equal `passed`.
+These are future operator steps, **not authorization to run them now**. Keep the present offline demo until the human supplies the missing review and budgets. The provider preflight gate is complete. The batch CLI checks authorization/budgets but does not independently enforce human review; follow every remaining gate below. The UI additionally requires both preflight statuses to equal `passed`.
 
 1. Review this file's interpretations, all scenario labels/incident expectations in `evals/gold.json`, and `data/manifest.json` split coverage with the human. Resolve ambiguities before freeze; log any fixture/gold revisions here. Only after actual sign-off set gold `review_status="reviewed"`, `human_reviewed=true`, nonempty `reviewer` and ISO `reviewed_at`, manifest `gold_review_status="reviewed"`, and protocol `freeze.gold_human_reviewed=true`. Record a frozen revision and fixture/prompt hashes; current provider prompt revisions are both 1, equal caps are 3, and held-out outputs have not informed tuning. Do not treat oracle agreement as sign-off.
-2. Supply `TYPESAFE_API_KEY` through the environment/secret manager, never a tracked file. Confirm `codex login status`; run `codex login` and use ChatGPT if no such login exists. Check installed `codex --version` and local account usage limits without printing auth files/tokens. Preserve Jev `jev-1.13.0`/null effort and Codex `gpt-5.6-sol`/`high`/ChatGPT login; do not substitute a model. The existing sourced protocol describes CLI 0.156.1. If the CLI changes, recheck isolation controls locally before a call.
-3. Obtain an explicit renewed Codex development-preflight allowance (one prior call already consumed), a Jev preflight allowance, and numeric pilot limits. Record these in the protocol/review record without enabling a full benchmark. After that approval, run the following from the repository root once. It uses only `paraphrase-dev:m1`, no gold/test labels, and zero harness retries. It does make one real call per provider, so do not run it as an offline check:
-
-   ```sh
-   python3 - <<'PY'
-   import json
-   from pathlib import Path
-   from monitor import evaluate, models
-   from monitor.data import load_scenario
-   p = evaluate._read('evals/protocol.json')
-   entry = next(e for e in evaluate._read('data/manifest.json')['scenarios'] if e['id'] == 'paraphrase-dev')
-   packets, gaps = evaluate._packets(load_scenario(Path(entry['path'])), entry,
-       evaluate._read('data/vocabulary.json'), evaluate._read('data/policy.json')['id'])
-   assert not gaps
-   packet = next(x for x in packets if x['source_message_id'] == 'paraphrase-dev:m1')
-   for provider, classify in (('jev', models.classify_jev), ('codex', models.classify_codex)):
-       result = classify(packet, {**p['providers'][provider], 'timeout_seconds': 180,
-           'harness_retries': 0, 'output_dir': 'runs/preflight/resume'})
-       print(json.dumps({'provider': provider, 'error': result['error'],
-           'protocol_failure': result['protocol_failure'], 'timing': result['timing'],
-           'usage': result['usage'], 'invocation': result.get('invocation'),
-           'artifacts': [a['artifact_dir'] for a in result['attempts']]}))
-       assert result['error'] is None and not result['protocol_failure'], provider
-       models.validate_labels(packet, result['labels'])
-       models.validate_invocation(result, provider)
-   PY
-   ```
-
-4. Inspect raw artifacts, requested/observed model and strict acceptance for both preflights. Any tool/unknown/error event, invalid output or failure remains a failure. Preserve the original failed Codex artifacts. Set each new `preflight.status="passed"` only after success and retain its call count, usage, timing and artifact reference; do not overwrite the historical rejection. A backend version may remain unobservable/null. Use measured Jev usage plus dated prices to estimate cost; unknown usage prevents safe larger metered runs. Corrected offline controls alone cannot satisfy this gate.
-5. Agree explicit numeric benchmark call/USD caps and subscription usage availability from the accepted pilot. With the current schedule, test has 144 accuracy packets per provider plus 1 warm-up and 60 timing jobs per provider: 410 planned classifier jobs before unsupported skips, up to 820 attempts with one retry. These are planning ceilings, **not chosen/authorized caps**. Jev reserves 64,000 input tokens per attempt at the dated $0.042/million (two-attempt reservation $0.005376 per job). Recheck the dated price before approval. Account separately for any dev calls, six-packet real showcase per provider and explicit investigation; preserve null Codex dollar cost. Caps apply to each evaluator/replay run; there is no shared lifetime spending ledger, and each investigation permits one attempt. Track remaining approved totals before starting another job. Save/commit the reviewed protocol, then enable `execution.mode="live"` and `execution.authorized=true` only under that approved budget. Every run snapshots its effective protocol and hashes; do not change prompts, models, seed or selection after observing test outputs.
-6. Run the held-out comparison once into a fresh directory:
+2. Keep `TYPESAFE_API_KEY` in the ignored `.env`/environment or secret manager, never tracked. Confirm `codex login status` before the benchmark. Preserve Jev `jev-1.13.0`/null effort and Codex `gpt-5.6-sol`/`high`/ChatGPT login; do not substitute a model. If the CLI changes from 0.156.1, recheck isolation controls and repeat a newly authorized preflight before any benchmark.
+3. Agree explicit numeric benchmark call/USD caps and subscription usage availability from the accepted pilot. The observed Jev preflight input cost at the dated price was $0.000251958; this single small packet is not a safe maximum. With the current schedule, test has 144 accuracy packets per provider plus 1 warm-up and 60 timing jobs per provider: 410 planned classifier jobs before unsupported skips, up to 820 attempts with one retry. These are planning ceilings, **not chosen/authorized caps**. Jev reserves 64,000 input tokens per attempt at the dated $0.042/million (two-attempt reservation $0.005376 per job). Recheck the dated price before approval. Account separately for the completed dev calls, six-packet real showcase per provider and explicit investigation; preserve null Codex dollar cost. Caps apply to each evaluator/replay run; there is no shared lifetime spending ledger, and each investigation permits one attempt. Track remaining approved totals before starting another job. Save/commit the reviewed protocol, then enable `execution.mode="live"` and `execution.authorized=true` only under that approved budget. Every run snapshots its effective protocol and hashes; do not change prompts, models, seed or selection after observing test outputs.
+4. Run the held-out comparison once into a fresh directory:
 
    ```sh
    python3 -m unittest tests.test_system -v
