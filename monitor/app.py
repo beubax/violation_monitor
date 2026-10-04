@@ -26,7 +26,7 @@ class JobManager:
         self.runs = Path(runs_dir)
         self.root = Path(root)
         self.runs.mkdir(parents=True, exist_ok=True)
-        self.store = self.runs / "demo.sqlite3"
+        self.store = self.runs / "demo-v2.sqlite3"
         with closing(open_store(self.store)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, kind TEXT, status TEXT, body TEXT)")
             db.execute("UPDATE jobs SET status='interrupted' WHERE status='running'")
