@@ -1,5 +1,6 @@
 """API contract: artifact inspection is read-only; execution requires explicit POST."""
 import asyncio
+from contextlib import closing
 import copy
 import json
 from pathlib import Path
@@ -200,6 +201,81 @@ class PolicyAPITests(unittest.TestCase):
         self.assertEqual(pending['snapshots'], [])
         self.manager._finish(started['run_id'], 'failed', {'scenario_id':'s001','mode':'live'})
         self.assertEqual(self.http('GET', '/api/runs/' + started['run_id'])[0], 400)
+
+    # Break caught: a stale recorded selector makes completed live work fail or
+    # attaches a recording's measurements to a fresh live run.
+    def test_live_post_ignores_populated_or_invalid_recorded_source(self):
+        self.recording()
+        for source in ('original', 'does-not-exist'):
+            with self.subTest(source=source):
+                done = Event()
+                original_finish = self.manager._finish
+                def finish(*args):
+                    original_finish(*args)
+                    done.set()
+                def fake(req, provider, config):
+                    result = response(req, provider)
+                    result['actual_model'] = result['model']
+                    result['attempts'][0].update(usage=result['usage'], wall_seconds=.2)
+                    return result
+                with patch.object(self.manager, '_finish', side_effect=finish), patch.object(models, 'classify', side_effect=fake):
+                    status, started = self.http('POST', '/api/runs', {'scenario_id':'s001', 'mode':'live',
+                        'source_run_id':source, 'live_authorized':True, 'call_cap':4, 'metered_cost_cap_usd':1})
+                    self.assertEqual(status, 200)
+                    self.assertTrue(done.wait(10))
+                run = self.manager.get_run(started['run_id'])
+                self.assertEqual(run['status'], 'completed', run.get('error'))
+                self.assertEqual(run['mode'], 'live')
+                self.assertIsNone(run['source_run_id'])
+                self.assertIsNone(run['original_run_metrics'])
+                self.assertEqual(run['metrics']['providers']['jev']['dispatch']['selection'], 1)
+                self.assertFalse((self.manager.runs / started['run_id'] / 'original-run-manifest.json').exists())
+
+    # Break caught: a source-map publication in progress stops inspection/polls;
+    # the same bytes in a completed archive must remain a visible error.
+    def test_partial_active_source_map_recovers_and_completed_corruption_is_rejected(self):
+        self.recording()
+        body = {'scenario_id':'s001', 'mode':'live', 'source_run_id':None}
+        with closing(self.manager._db()) as db, db:
+            db.execute("INSERT INTO jobs VALUES ('original','running',?)", (json.dumps(body),))
+        maps_path = self.manager.runs / 'original/source-maps.jsonl'
+        original = maps_path.read_text()
+        maps_path.write_text('{"snapshot_id":')
+        status, pending = self.http('GET', '/api/runs/original?scenario_id=s001')
+        self.assertEqual(status, 200)
+        self.assertEqual(pending['status'], 'running')
+        self.assertIsNone(pending['metrics'])
+        maps_path.write_text(original)
+        status, recovered = self.http('GET', '/api/runs/original?scenario_id=s001')
+        self.assertEqual(status, 200)
+        self.assertEqual(len(recovered['snapshots']), 1)
+        self.manager._finish('original', 'completed', body)
+        maps_path.write_text('{"snapshot_id":')
+        self.assertEqual(self.http('GET', '/api/runs/original?scenario_id=s001')[0], 400)
+
+    # Break caught: missing scheduled snapshots are silently omitted while saved
+    # aggregate metrics imply a complete archive (including another scenario).
+    def test_missing_snapshot_is_allowed_only_during_active_construction(self):
+        self.recording()
+        path = self.manager.runs / 'original'
+        manifest = evaluate._read(path / 'manifest.json')
+        missing = next(row['snapshot_id'] for row in manifest['schedule'] if row['scenario_id'] == 's001')
+        import sqlite3
+        with closing(sqlite3.connect(path / 'run.sqlite3')) as db, db:
+            db.execute('DELETE FROM policy_snapshots WHERE run_id=? AND snapshot_id=?', ('original', missing))
+        for scenario in ('s001', 's002'):
+            status, error = self.http('GET', '/api/runs/original?scenario_id=' + scenario)
+            self.assertEqual(status, 400)
+            self.assertIn('incomplete', error['detail'])
+        body = {'scenario_id':'s001', 'mode':'live', 'source_run_id':None}
+        with closing(self.manager._db()) as db, db:
+            db.execute("INSERT INTO jobs VALUES ('original','running',?)", (json.dumps(body),))
+        status, partial = self.http('GET', '/api/runs/original?scenario_id=s001')
+        self.assertEqual(status, 200)
+        self.assertEqual(partial['status'], 'running')
+        self.assertEqual(partial['snapshots'], [])
+        self.manager._finish('original', 'interrupted', body)
+        self.assertEqual(self.http('GET', '/api/runs/original?scenario_id=s001')[0], 400)
 
 
 if __name__ == '__main__':

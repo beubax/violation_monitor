@@ -25,7 +25,7 @@ async function harness(storage={}) {
     localStorage:{getItem:k=>persisted.get(k)??null,setItem:(k,v)=>persisted.set(k,String(v))},
     setTimeout:fn=>{timers.set(++timerId,fn);return timerId;},clearTimeout:id=>timers.delete(id),
     setInterval:fn=>{timers.set(++timerId,fn);return timerId;},clearInterval:id=>timers.delete(id),
-    fetch:async(path,options)=>{requests.push({path,options});const result=await context.respond(path,options);return {ok:true,json:async()=>result};},
+    fetch:async(path,options)=>{requests.push({path,options});const result=await context.respond(path,options);return result.responseError ? {ok:false,status:result.status,statusText:'API error',json:async()=>({detail:result.responseError})} : {ok:true,status:200,json:async()=>result};},
     respond:path=>path==='/api/policies'?{policies:[policy('p1'),policy('p2')]}:path==='/api/scenarios'?[{id:'s001',split:'smoke'}]:path==='/api/runs'?[]:fixture('saved')
   });
   vm.runInContext(source,context); await new Promise(setImmediate);
@@ -117,6 +117,28 @@ async function check(name,test) {try{await test();console.log('PASS',name);}catc
     const stale=[...h.timers.values()][0],count=h.requests.length;h.elements.get('saved').listeners.change();await stale();
     assert.equal(h.timers.size,0);assert.equal(h.requests.length,count);
   });
+  await check('active polling reports a transient error and recovers without losing the selected run',async()=>{
+    const h=await harness();h.context.respond=()=>fixture('active','running');await h.execute('openRun("active")');
+    async function fire() {const [id,fn]=[...h.timers.entries()][0];h.timers.delete(id);await fn();await new Promise(setImmediate);}
+    h.context.respond=()=>{throw Error('temporary network failure');};await fire();
+    assert.equal(h.execute('run.run_id'),'active');assert.match(h.elements.get('notice').textContent,/temporary network failure/);
+    assert.equal(h.timers.size,1,'An active run must schedule another inspection after a transient failure');
+    h.context.respond=()=>fixture('active','completed');await fire();
+    assert.equal(h.execute('run.status'),'completed');assert.equal(h.timers.size,0);assert.equal(h.elements.get('notice').textContent,'');
+  });
+  await check('completed archive corruption is visible and never retried as a pending result',async()=>{
+    const h=await harness();h.context.respond=()=>({responseError:'incomplete/corrupt snapshot inventory',status:400});
+    await h.execute('action(()=>openRun("archive"))()');
+    assert.match(h.elements.get('notice').textContent,/incomplete\/corrupt/);assert.equal(h.timers.size,0);
+  });
+  await check('pending artifact publication keeps polling until a complete snapshot becomes inspectable',async()=>{
+    const h=await harness();const pending=fixture('active','running');pending.snapshots=[];pending.metrics=null;pending.manifest=null;
+    h.context.respond=()=>pending;await h.execute('openRun("active")');
+    assert.equal(h.execute('frame'),0);assert.equal(h.timers.size,1);
+    const [id,fn]=[...h.timers.entries()][0];h.timers.delete(id);
+    h.context.respond=()=>fixture('active','completed');await fn();
+    assert.equal(h.execute('frame'),2);assert.equal(h.execute('run.status'),'completed');assert.equal(h.timers.size,0);
+  });
   await check('original source-run cost stays separately attributed to its scenario sample',async()=>{
     const h=await harness();h.context.fixture=fixture();h.context.fixture.metrics=metrics();
     h.context.fixture.original_run_metrics=metrics();h.context.fixture.source_run_id='original';
@@ -128,10 +150,19 @@ async function check(name,test) {try{await test();console.log('PASS',name);}catc
   await check('refresh and compare inspection never POST; explicit start carries authorization and caps',async()=>{
     const h=await harness({'monitor-run':'saved','monitor-scenario':'s001'});
     assert(h.requests.some(r=>r.path==='/api/runs/saved?scenario_id=s001'));assert(h.requests.every(r=>!r.options?.method));
-    h.execute('$("scenario").value="s001";$("mode").value="live";$("authorize-live").checked=true;$("call-cap").value="8";$("usd-cap").value="1";');
-    h.context.respond=(path,opts)=>opts?.method==='POST'?{run_id:'explicit'}:fixture('explicit');
+    h.execute('$("scenario").value="s001";$("mode").value="live";$("source-run").value="original";$("authorize-live").checked=true;$("call-cap").value="8";$("usd-cap").value="1";');
+    h.context.respond=(path,opts)=>opts?.method==='POST'?{run_id:'explicit'}:path==='/api/runs'?[]:fixture('explicit');
     await h.elements.get('start').listeners.click();
     const post=h.requests.find(r=>r.options?.method==='POST');assert(post);const body=JSON.parse(post.options.body);
     assert.equal(body.live_authorized,true);assert.equal(body.call_cap,8);assert.equal(body.metered_cost_cap_usd,1);
+    assert.equal('source_run_id' in body,false,'Live execution must not carry the recorded source selector');
+  });
+  await check('recorded execution carries its source selector and completes inspection without authorization',async()=>{
+    const h=await harness();h.execute('$("scenario").value="s001";$("mode").value="recorded";$("source-run").value="original";');
+    h.context.respond=(path,opts)=>opts?.method==='POST'?{run_id:'recorded-copy'}:path==='/api/runs'?[]:fixture('recorded-copy');
+    await h.elements.get('start').listeners.click();
+    const body=JSON.parse(h.requests.find(r=>r.options?.method==='POST').options.body);
+    assert.equal(body.source_run_id,'original');assert.equal(body.live_authorized,false);
+    assert.equal(h.execute('run.run_id'),'recorded-copy');assert.equal(h.elements.get('notice').textContent,'');
   });
 })();

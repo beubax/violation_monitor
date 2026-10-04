@@ -95,6 +95,7 @@ class JobManager:
 
     def get_run(self, identifier, scenario_id=None):
         job = self._job(identifier)
+        active = job is not None and job['status'] == 'running'
         path = self.runs / identifier if job else self._path(identifier)
         def pending():
             return {'run_id':identifier, **job, 'scenario_ids':[job['scenario_id']],
@@ -113,7 +114,12 @@ class JobManager:
         if sid not in ids:
             raise ValueError('unknown scenario in saved run')
         maps_path = path / 'source-maps.jsonl'
-        mappings = {m['snapshot_id']:m for m in evaluate._read_jsonl(maps_path)} if maps_path.is_file() else {}
+        try:
+            mappings = {m['snapshot_id']:m for m in evaluate._read_jsonl(maps_path)} if maps_path.is_file() else {}
+        except (ValueError, OSError):
+            if active:
+                return pending()
+            raise
         snapshots = []
         db_path = path / 'run.sqlite3'
         if not db_path.exists() and (not job or job['status'] != 'running'):
@@ -126,6 +132,10 @@ class JobManager:
                     if job and job['status'] == 'running':
                         return pending()
                     raise ValueError('unsupported archived database format; original files preserved')
+                expected_ids = {row['snapshot_id'] for row in manifest['schedule']}
+                saved_ids = {row[0] for row in db.execute('SELECT snapshot_id FROM policy_snapshots WHERE run_id=?', (manifest['run_id'],))}
+                if not active and saved_ids != expected_ids:
+                    raise ValueError('incomplete/corrupt saved run: snapshot inventory differs from frozen schedule')
                 for row in manifest['schedule']:
                     if row['scenario_id'] != sid:
                         continue
@@ -162,12 +172,18 @@ class JobManager:
             metrics = None
         if metrics is not None and metrics.get('schema_version') != 'policy-metrics-v2':
             raise ValueError('unsupported archived metrics format; original files preserved')
+        try:
+            original_metrics = evaluate._read(path / 'original-run-metrics.json') if (path / 'original-run-metrics.json').exists() else None
+            original_manifest = evaluate._read(path / 'original-run-manifest.json') if (path / 'original-run-manifest.json').exists() else None
+        except (ValueError, OSError):
+            if active:
+                return pending()
+            raise
         return {'run_id':identifier, 'status':(job or {}).get('status', 'completed' if metrics else 'interrupted'),
                 'mode':manifest['mode'], 'source_run_id':manifest.get('source_run_id'),
                 'scenario_id':sid, 'scenario_ids':ids, 'scenario':self._scenario(sid),
                 'snapshots':snapshots, 'manifest':manifest, 'metrics':metrics,
-                'original_run_metrics':evaluate._read(path / 'original-run-metrics.json') if (path / 'original-run-metrics.json').exists() else None,
-                'original_run_manifest':evaluate._read(path / 'original-run-manifest.json') if (path / 'original-run-manifest.json').exists() else None,
+                'original_run_metrics':original_metrics, 'original_run_manifest':original_manifest,
                 **({'error':job['error']} if job and 'error' in job else {})}
 
     def _recording(self, source, scenario_id):
@@ -208,6 +224,8 @@ class JobManager:
         scenario = self._scenario(scenario_id)
         if mode not in ('recorded', 'live'):
             raise ValueError('mode must be live or recorded')
+        if mode == 'live':
+            source_run_id = None
         with closing(self._db()) as db:
             if db.execute("SELECT 1 FROM jobs WHERE status='running'").fetchone():
                 raise ValueError('one active job already running')
@@ -237,7 +255,7 @@ class JobManager:
         def execute():
             try:
                 evaluate.run_evaluation(protocol, scenario['split'], path, scenario_id=scenario_id, recordings=recordings)
-                if source_run_id:
+                if mode == 'recorded':
                     manifest = evaluate._read(path / 'manifest.json')
                     evaluate._write(path / 'manifest.json', {**manifest, 'source_run_id':source_run_id})
                     # Freeze original attribution including failures/retries; replay's

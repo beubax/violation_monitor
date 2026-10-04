@@ -10,7 +10,7 @@ function node(tag, text, parent, className) {
 }
 async function api(path, options) {
   const response = await fetch(path, options), result = await response.json();
-  if (!response.ok) throw Error(result.detail || response.statusText);
+  if (!response.ok) { const error = Error(result.detail || response.statusText); error.status = response.status; throw error; }
   return result;
 }
 function action(fn) { return async () => { try { $('notice').textContent = ''; await fn(); } catch (error) { $('notice').textContent = error.message; } }; }
@@ -172,11 +172,22 @@ function renderComparison() {
     details('First supported trigger and detection lag', lane.end_to_end.first_supported_triggers, article);
   }
 }
+function scheduleRunPoll(id, scenarioId, generation) {
+  clearTimeout(runPoll);
+  runPoll = setTimeout(() => {
+    runPoll = null;
+    if (generation === runGeneration) return action(() => loadRun(id, scenarioId, generation))();
+  }, 500);
+}
 async function loadRun(id, scenarioId, generation) {
   if (generation !== runGeneration) return;
   let loaded;
   try { loaded = await api(`/api/runs/${encodeURIComponent(id)}${scenarioId ? '?scenario_id=' + encodeURIComponent(scenarioId) : ''}`); }
-  catch (error) { if (generation === runGeneration) throw error; return; }
+  catch (error) {
+    if (generation !== runGeneration) return;
+    if (run?.run_id === id && run.status === 'running' && (error.status == null || error.status >= 500)) scheduleRunPoll(id, scenarioId, generation);
+    throw error;
+  }
   if (generation !== runGeneration) return;
   const same = run?.run_id === loaded.run_id && run?.scenario_id === loaded.scenario_id;
   const atEnd = frame === run?.snapshots.length;
@@ -184,7 +195,7 @@ async function loadRun(id, scenarioId, generation) {
   frame = same && !atEnd ? Math.min(frame, run.snapshots.length) : run.snapshots.length;
   renderReplay(); renderComparison();
   localStorage.setItem('monitor-run', id); localStorage.setItem('monitor-scenario', run.scenario_id);
-  if (run.status === 'running') runPoll = setTimeout(() => { if (generation === runGeneration) action(() => loadRun(id, scenarioId, generation))(); }, 500);
+  if (run.status === 'running') scheduleRunPoll(id, scenarioId, generation);
 }
 async function openRun(id, scenarioId = $('scenario').value) { cancelRunPoll(); return loadRun(id, scenarioId, runGeneration); }
 async function refreshRuns() {
@@ -198,8 +209,9 @@ for (const button of document.querySelectorAll('[data-view]')) button.addEventLi
 for (const id of ['saved','scenario','source-run','mode']) $(id).addEventListener('change', cancelRunPoll);
 $('start').addEventListener('click', action(async () => {
   cancelRunPoll(); const generation = runGeneration, scenarioId = $('scenario').value;
-  const body = {scenario_id:scenarioId,mode:$('mode').value,source_run_id:$('source-run').value || null,
+  const body = {scenario_id:scenarioId,mode:$('mode').value,
     live_authorized:$('authorize-live').checked,call_cap:Number($('call-cap').value),metered_cost_cap_usd:Number($('usd-cap').value)};
+  if (body.mode === 'recorded') body.source_run_id = $('source-run').value || null;
   const started = await api('/api/runs', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if (generation !== runGeneration) return;
   await openRun(started.run_id, scenarioId); await refreshRuns();
