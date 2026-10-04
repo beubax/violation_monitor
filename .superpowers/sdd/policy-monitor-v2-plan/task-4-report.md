@@ -79,3 +79,22 @@ GREEN evidence:
 - `git diff --check`: clean.
 
 No provider calls were made. The existing CLI usage-semantics limitation remains unchanged.
+
+## Fix Round 3
+
+Removed the missing-result guard-kind allowlist. An error label and synchronized zero-call counters cannot establish non-dispatch: every failed attempt without a result envelope now contributes unknown attributed cost, preserves any positive reservation and known subtotal, and makes the run incomplete. This supersedes Round 2's recognized-guard exception. Complete result envelopes still undergo all provenance/accounting checks, and a valid non-invoked failure remains exact zero.
+
+Stage metrics expose missing-result counts and unknown-dispatch attempts; recorded dispatch counters are explicitly not exact totals when this evidence is absent. Complete-pipeline projections exclude snapshots with missing historical results and report the excluded count independently of final-stage failures.
+
+RED evidence:
+
+- `python3 -m unittest tests.test_policy_evaluate.EvaluationTests.test_missing_result_guard_claims_cannot_erase_historical_cost tests.test_policy_evaluate.EvaluationTests.test_legitimate_non_invoked_failure_remains_zero_cost_after_retry -v` → `Ran 2 tests in 1.403s ... FAILED (failures=5)`. All five forged guard histories were incorrectly status `ok`: mock/live authorization claims, a recorded call-cap claim, live recording-mismatch, and an unexhausted live cap. The legitimate complete non-invoked result passed.
+
+GREEN evidence:
+
+- `python3 -m unittest tests.test_policy_cost tests.test_policy_evaluate -q` → `Ran 42 tests in 18.092s ... OK`. This includes mock smoke, gold-free requests, offline identical rescoring with provider calls forbidden, retry cost inclusion, and complete zero-invocation evidence.
+- Full Python suite, run once after implementation: `python3 -m unittest discover -q` → `Ran 238 tests in 41.353s ... OK`.
+- `node tests/test_ui.js` → all 12 checks report `PASS`.
+- `git diff --check`: clean.
+
+No provider calls were made. Conservative limitation: even a genuine guard failure without a complete result envelope is unknown/incomplete; current persisted guard artifacts cannot independently establish non-dispatch. Recorded replay still incurs no new spend while preserving unknown original attributed cost when evidence is missing.

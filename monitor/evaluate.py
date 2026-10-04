@@ -644,9 +644,10 @@ def _job_attempt_costs(job, rate_card, mode):
         body = saved['body']
         result = body.get('result') or {}
         attempts = [a for a in result.get('attempts', []) if a.get('invocation', {}).get('started') is True]
-        # An unresolved reserved invocation must remain an unknown cost, not zero.
-        if not attempts and saved['new_calls']:
-            attempts = [{} for _ in range(saved['new_calls'])]
+        # Neither a guard label nor a zero counter proves non-dispatch without
+        # a result envelope. Keep absent evidence unknown, including retry history.
+        if not attempts and (saved['new_calls'] or body.get('result') is None):
+            attempts = [{} for _ in range(max(1, saved['new_calls']))]
         for attempt in attempts:
             usage = normalize_usage(job['provider'], attempt.get('usage'), result.get('cli_version'))
             cost = estimate_attempt_cost(job['provider'], usage, rate_card)
@@ -907,13 +908,10 @@ def _validate_scoring_artifacts(snapshot_result, item, manifest):
                          or not isinstance(error.get('message'), str))):
                     raise ValueError('attempt error/status mismatch')
                 if body['result'] is None:
-                    # Guards run before dispatch and have no provider result. A lost
-                    # dispatched result retains its reservation and an unknown cost.
-                    if not error or not attempt['new_calls'] and error['kind'] not in {
-                            'configuration', 'live_not_authorized', 'call_cap', 'metered_cost_cap',
-                            'provider_stopped', 'unknown_metered_usage', 'rate_not_verified',
-                            'unknown_reservation', 'recording_mismatch'}:
-                        raise ValueError('missing invocation evidence cannot establish zero cost')
+                    # Current guard artifacts cannot independently prove non-dispatch.
+                    # Retain an unknown cost and incomplete status regardless of kind.
+                    if not error:
+                        raise ValueError('completed attempt is missing invocation evidence')
                     continue
                 configured = manifest['protocol']['providers'][provider]
                 result = _checked_result(request, provider, body['result'], body['replayed'], configured)
@@ -1003,7 +1001,9 @@ def score_run(run_dir: Path, gold: dict) -> dict:
         lane = {'selection': selection, 'assessment': _assessment_score(conditional), 'end_to_end': detection,
                 'gold_uncertain': [r for r in provider_rows if r['gold']['selection'] == 'uncertain'],
                 'irrelevant_assessments': [r for r in provider_rows if r['selected'] and r['gold']['selection'] == 'not_relevant'],
-                'stages': {}, 'dispatch': {}, 'selected_sets': [], 'assessed_sets': []}
+                'stages': {}, 'dispatch': {}, 'dispatch_unknown_attempts': {},
+                'dispatch_basis': 'recorded new-call counts; exact totals unknown where result evidence is missing',
+                'selected_sets': [], 'assessed_sets': []}
         metrics['common_selected']['providers'][provider] = _assessment_score([r for r in provider_rows if (r['snapshot_id'], r['policy_id']) in common])
         all_costs, successes = [], 0
         card = manifest['rate_cards'][provider]
@@ -1015,7 +1015,10 @@ def score_run(run_dir: Path, gold: dict) -> dict:
             first_durations = {outcome: [(j.get('result') or {}).get('timing', {}).get('first_attempt_seconds') for j in stage_jobs if (j['status'] == 'completed') == (outcome == 'success')] for outcome in ('success', 'failure')}
             success_count = len(success_jobs)
             lane['dispatch'][stage] = sum(a['new_calls'] for j in stage_jobs for a in j['attempts'])
+            missing_results = sum(a['body']['result'] is None for j in stage_jobs for a in j['attempts'])
+            lane['dispatch_unknown_attempts'][stage] = missing_results
             lane['stages'][stage] = {'successful_requests': success_count, 'failed_requests': len(stage_jobs)-success_count,
+                    'missing_result_attempts': missing_results,
                     'question_counts': [len(j['request']['questions']) for j in stage_jobs],
                     'latency': {outcome: _latencies(values) for outcome, values in durations.items()},
                     'first_attempt_latency': {outcome: _latencies(values) for outcome, values in first_durations.items()},
@@ -1038,9 +1041,10 @@ def score_run(run_dir: Path, gold: dict) -> dict:
             snapshot_totals.append({'snapshot_id': sid,
                 'selection_failed': snapshot_result['lanes'][provider]['selection']['status'] != 'completed',
                 'pipeline_failed': any(j['status'] != 'completed' for j in snapshot_jobs),
+                'missing_result_attempts': sum(a['body']['result'] is None for j in snapshot_jobs for a in j['attempts']),
                 'cost': _policy_cost_summary(costs, sum(j['status'] == 'completed' for j in snapshot_jobs), provider, card),
                 'latency': _latencies(durations)})
-        complete = [s for s in snapshot_totals if not s['pipeline_failed']]
+        complete = [s for s in snapshot_totals if not s['pipeline_failed'] and not s['missing_result_attempts']]
         complete_amounts = [s['cost']['amount_usd'] for s in complete]
         projection = usd(sum((Decimal(v) for v in complete_amounts), Decimal(0))*1000/len(complete)) if complete and all(v is not None for v in complete_amounts) else None
         observed = [s for s in snapshot_totals if s['latency']['sample_count']]
@@ -1054,13 +1058,14 @@ def score_run(run_dir: Path, gold: dict) -> dict:
                                 'cost_basis': 'estimated_api_spend' if provider == 'jev' else 'api_equivalent_estimate',
                                 'amount_usd': projection, 'sample_count': len(complete),
                                 'selection_failure_count': sum(s['selection_failed'] for s in snapshot_totals),
+                                'missing_result_snapshot_count': sum(bool(s['missing_result_attempts']) for s in snapshot_totals),
                                 'assessment_failure_count': sum(s['pipeline_failed'] and not s['selection_failed'] for s in snapshot_totals)}}
         metrics['providers'][provider] = lane
     baseline_rows = rows['jev']
     metrics['baselines'] = {}
     for name, selected in [('select_all', True), ('select_none', False)]:
         metrics['baselines'][name] = _selection_score([dict(r, selected=selected, selection='relevant' if selected else 'not_relevant') for r in baseline_rows])
-    metrics['status'] = 'incomplete' if any(stage['failed_requests'] for lane in metrics['providers'].values() for stage in lane['stages'].values()) else 'ok'
+    metrics['status'] = 'incomplete' if any(stage['failed_requests'] or stage['missing_result_attempts'] for lane in metrics['providers'].values() for stage in lane['stages'].values()) else 'ok'
     return metrics
 
 

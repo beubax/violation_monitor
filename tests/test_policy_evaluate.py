@@ -395,6 +395,7 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(lane['dispatch']['selection'], 5)
         self.assertEqual(lane['pipeline']['cost']['amount_usd'], '0.000021')
         self.assertEqual(lane['pipeline']['cost']['attempt_count'], 5)
+        self.assertEqual(metrics['status'], 'ok')
 
     def test_failed_retry_history_cannot_hide_corrupt_identity_or_paid_invocations(self):
         original, _, _ = self.retry_history()
@@ -433,8 +434,13 @@ class EvaluationTests(unittest.TestCase):
                 else:
                     failed['status'] = 'completed'
                 evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
-                with self.assertRaisesRegex(ValueError, 'artifact'):
-                    evaluate.score_run(self.out, gold)
+                if corruption == 'missing_result':
+                    metrics = evaluate.score_run(self.out, gold)
+                    self.assertEqual(metrics['status'], 'incomplete')
+                    self.assertIsNone(metrics['providers']['jev']['pipeline']['cost']['amount_usd'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'artifact'):
+                        evaluate.score_run(self.out, gold)
 
     def test_non_invoked_failure_still_requires_valid_request_identity(self):
         snapshots, _, failed = self.retry_history(non_invoked=True)
@@ -452,3 +458,49 @@ class EvaluationTests(unittest.TestCase):
         self.assertIsNone(lane['pipeline']['cost']['amount_usd'])
         self.assertEqual(lane['pipeline']['cost']['known_subtotal_usd'], '0.000021')
         self.assertEqual(lane['pipeline']['cost']['missing_usage_attempts'], 1)
+
+    def test_missing_result_guard_claims_cannot_erase_historical_cost(self):
+        original, _, _ = self.retry_history()
+        frozen = evaluate._read(self.out / 'manifest.json')
+        gold = evaluate._read(self.out / 'gold.json')
+        contexts = [('mock', False, 1000, 'live_not_authorized'),
+                    ('recorded', False, 0, 'call_cap'),
+                    ('live', True, 1000, 'live_not_authorized'),
+                    ('live', True, 1000, 'recording_mismatch'),
+                    ('live', True, 1000, 'call_cap')]
+        for mode, authorized, cap, guard in contexts:
+            with self.subTest(mode=mode, guard=guard):
+                snapshots, manifest = copy.deepcopy(original), copy.deepcopy(frozen)
+                manifest['mode'] = mode
+                manifest['protocol']['execution'].update(mode=mode, live_authorized=authorized, call_cap=cap, metered_cost_cap_usd=1)
+                manifest['hashes']['protocol'] = evaluate._hash(manifest['protocol'])
+                for snapshot in snapshots:
+                    for job in snapshot['jobs']:
+                        replayed = mode == 'recorded'
+                        job['replayed'] = replayed
+                        for attempt in job['attempts']:
+                            attempt['body']['replayed'] = replayed
+                            attempt['new_calls'] = 0 if replayed else 1
+                            attempt['body']['result']['execution_origin'] = 'live' if replayed else mode
+                        job['result'] = copy.deepcopy(job['attempts'][-1]['body']['result'])
+                        job['new_calls'] = sum(a['new_calls'] for a in job['attempts'])
+                        state = snapshot['lanes'][job['provider']][job['stage']]
+                        state.update(result=copy.deepcopy(job['result']), replayed=replayed,
+                                     new_calls=job['attempts'][-1]['new_calls'])
+                job = next(j for j in snapshots[0]['jobs'] if j['provider'] == 'jev')
+                failed = job['attempts'][0]
+                failed['body'].update(result=None, error={'kind': guard, 'message': 'claimed guard'})
+                failed['new_calls'] = 0
+                job['new_calls'] = sum(a['new_calls'] for a in job['attempts'])
+                evaluate._write(self.out / 'manifest.json', manifest)
+                evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+                metrics = evaluate.score_run(self.out, gold)
+                lane = metrics['providers']['jev']
+                self.assertEqual(metrics['status'], 'incomplete')
+                self.assertIsNone(lane['pipeline']['cost']['amount_usd'])
+                self.assertEqual(lane['pipeline']['cost']['known_subtotal_usd'], '0.000021')
+                self.assertEqual(lane['pipeline']['cost']['missing_usage_attempts'], 1)
+                self.assertEqual(lane['dispatch_unknown_attempts']['selection'], 1)
+                projection = lane['pipeline']['projection_per_1000_snapshots']
+                self.assertEqual(projection['sample_count'], 4)
+                self.assertEqual(projection['missing_result_snapshot_count'], 1)
