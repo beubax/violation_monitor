@@ -396,7 +396,7 @@ def _paired(expected, lanes, incidents):
     return pairs
 
 
-def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
+def _legacy_run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
     """Save the plan before outcomes, then replay each provider independently."""
     protocol = json.loads(canonical_json(protocol))
     protocol.setdefault("execution", {"mode": "live", "authorized": False})
@@ -529,7 +529,7 @@ class _Parser(argparse.ArgumentParser):
         raise SystemExit(2)
 
 
-def main(argv=None):
+def _legacy_main(argv=None):
     parser = _Parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     oracle = commands.add_parser("oracle")
@@ -575,5 +575,406 @@ def main(argv=None):
         return 2
 
 
-if __name__ == "__main__":
+# Temporary v1 functions above remain for current consumers/tests until Task 6.
+
+from decimal import Decimal
+from .data import build_snapshot, derive_triggers, load_policies, source_map
+from .engine import enqueue_snapshot, get_snapshot_results, run_next
+from .policy_cost import RATE_CARDS, estimate_attempt_cost, normalize_usage, summarize_cost, usd
+
+POLICY_ROOT = ROOT / 'data/policies-v2'
+CORE_POLICIES = {'refund-approval', 'treatment-claims', 'cumulative-health-disclosure', 'credential-disclosure'}
+ASSESSMENT_LABELS = ('violation_supported', 'no_violation_supported', 'insufficient_evidence', 'ambiguous')
+
+
+def _hash(value):
+    return hashlib.sha256(canonical_json(value).encode('utf-8')).hexdigest()
+
+
+def _validate_protocol(protocol):
+    for key, expected in [('seed', 42), ('harness_retries', 0), ('timeout_seconds', 180), ('global_concurrency', 1)]:
+        if protocol.get(key) != expected:
+            raise ValueError(f'fixed protocol requires {key}={expected}')
+    if set(protocol.get('providers', {})) != {'jev', 'codex'}:
+        raise ValueError('both pinned model providers are required')
+    for provider, model, effort in [('jev', 'jev-1.13.0', None), ('codex', 'gpt-5.6-sol', 'high')]:
+        config = protocol['providers'][provider]
+        if config.get('model') != model or config.get('reasoning_effort') != effort:
+            raise ValueError('model/effort must match the fixed protocol; substitution is forbidden')
+        if config.get('harness_retries', 0) != 0 or config.get('timeout_seconds', 180) != 180:
+            raise ValueError('provider overrides cannot change retries/timeout')
+
+
+def build_schedule(split: str, manifest: dict, protocol: dict) -> list[dict]:
+    """Read fixtures; one row per derived trigger, never speculative calls."""
+    _validate_protocol(protocol)
+    if split not in ('smoke', 'evaluation', 'showcase'):
+        raise ValueError('unsupported policy split')
+    policies, rows = load_policies(POLICY_ROOT), []
+    for entry in sorted(manifest['scenarios'], key=lambda e: e['id']):
+        if entry['split'] != split:
+            continue
+        scenario = load_scenario(POLICY_ROOT / entry['path'])
+        for trigger_id in derive_triggers(scenario):
+            packet = build_snapshot(scenario, trigger_id, policies)
+            request = models.build_request('selection', packet)
+            rows.append({'scenario_id': entry['id'], 'trigger_event_id': trigger_id,
+                         'snapshot_id': packet['hash'], 'fixture_path': entry['path'],
+                         'fixture_hash': _hash(scenario), 'provider_order': ['jev', 'codex'],
+                         'selection_calls_per_provider': 1, 'assessment_calls_per_provider': [0, 1],
+                         'selection_packet_bytes': len(canonical_json(request['packet']).encode('utf-8')),
+                         'selection_request_bytes': len(canonical_json(request).encode('utf-8')),
+                         'selection_request_hash': request['request_hash'],
+                         'observed_at': packet['cutoff']['observed_at'], 'sequence': packet['cutoff']['sequence']})
+    return sorted(rows, key=lambda r: (r['observed_at'], r['sequence'], r['trigger_event_id']))
+
+
+def _plan_summary(schedule, split):
+    count = len(schedule)
+    return {'split': split, 'scenario_count': len({r['scenario_id'] for r in schedule}),
+            'trigger_count': count, 'selection_calls_per_provider': count,
+            'assessment_calls_per_provider': [0, count], 'calls_per_provider': [count, 2*count],
+            'calls_all_providers': [2*count, 4*count], 'schedule': schedule,
+            'note': 'Conditional bounds before failures or budget stops; actual calls are T+A. No timing-only calls.'}
+
+
+def _job_attempt_costs(job, rate_card, mode):
+    costs = []
+    for saved in job['attempts']:
+        body = saved['body']
+        result = body.get('result') or {}
+        attempts = [a for a in result.get('attempts', []) if a.get('invocation', {}).get('started') is True]
+        # An unresolved reserved invocation must remain an unknown cost, not zero.
+        if not attempts and saved['new_calls']:
+            attempts = [{} for _ in range(saved['new_calls'])]
+        for attempt in attempts:
+            usage = normalize_usage(job['provider'], attempt.get('usage'), result.get('cli_version'))
+            cost = estimate_attempt_cost(job['provider'], usage, rate_card)
+            cost.update(replayed=bool(body.get('replayed')), mock=mode == 'mock',
+                        stage=job['stage'], job_id=job['id'], attempt_number=attempt.get('number'),
+                        raw_usage=attempt.get('raw_usage', attempt.get('usage')),
+                        normalized_usage=usage, wall_seconds=attempt.get('wall_seconds'),
+                        error=attempt.get('error'))
+            costs.append(cost)
+    return costs
+
+
+def _budget_guard(db, row, config):
+    if config['mode'] != 'live' or row['provider'] != 'jev':
+        return None
+    verification = config.get('rate_verification', {}).get('jev', {})
+    if verification.get('verified_on') != date.today().isoformat():
+        return {'kind': 'rate_not_verified', 'message': 'Recheck published Jev rates on the live run date before dispatch'}
+    card, spent = config['rate_cards']['jev'], Decimal(0)
+    maximum = config['providers']['jev'].get('maximum_input_tokens_per_attempt')
+    reservation = estimate_attempt_cost('jev', {'input_tokens': maximum, 'output_tokens': 0}, card)
+    if reservation['amount_usd'] is None or type(maximum) is not int or maximum < 64000 or Decimal(card['output']) != 0:
+        return {'kind': 'unknown_reservation', 'message': 'Jev reservation requires verified rates, documented maximum input and zero output rate'}
+    for saved in db.execute('SELECT a.body,a.new_calls FROM policy_attempts a JOIN policy_jobs j ON j.id=a.job_id WHERE j.run_id=? AND j.provider=?', (row['run_id'], 'jev')):
+        if not saved['new_calls']:
+            continue
+        result = json.loads(saved['body']).get('result') or {}
+        attempts = [a for a in result.get('attempts', []) if a.get('invocation', {}).get('started')]
+        if len(attempts) != saved['new_calls']:
+            return {'kind': 'unknown_metered_usage', 'message': 'Unaccounted Jev invocation stops further paid calls'}
+        for attempt in attempts:
+            cost = estimate_attempt_cost('jev', attempt.get('usage'), card)
+            if cost['amount_usd'] is None:
+                return {'kind': 'unknown_metered_usage', 'message': 'Unknown Jev attempt cost stops further paid calls'}
+            spent += Decimal(cost['amount_usd'])
+    reserve = Decimal(reservation['amount_usd'])
+    if spent + reserve > Decimal(str(config['metered_cost_cap_usd'])):
+        return {'kind': 'metered_cost_cap', 'message': 'Remaining cap cannot reserve the worst-case Jev attempt'}
+    return None
+
+
+def _mock_classify(request, provider, config):
+    """Deterministic select-none integration baseline; never invokes a provider."""
+    invocation = {'provider': provider, 'transport': 'http' if provider == 'jev' else 'process'}
+    return {'request_hash': request['request_hash'], 'packet_hash': request['packet']['hash'],
+            'stage': request['stage'], 'model': config['model'], 'reasoning_effort': config['reasoning_effort'],
+            'answers': {q['id']: 'not_relevant' if request['stage'] == 'selection' else 'no_violation_supported' for q in request['questions']},
+            'error': None, 'protocol_failure': False, 'usage': None,
+            'invocation': dict(invocation, attempts_started=0),
+            'attempts': [{'invocation': dict(invocation, started=False)}], 'timing': {}}
+
+
+def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
+    if protocol.get('version') != 'policy-protocol-v2':
+        return _legacy_run_evaluation(protocol, split, run_dir)
+    schedule = build_schedule(split, _read(POLICY_ROOT / 'manifest.json'), protocol)
+    if run_dir.exists():
+        raise ValueError('run directory already exists; use a new path')
+    policies = load_policies(POLICY_ROOT)
+    gold = _read(ROOT / 'evals/policy-v2-gold.json')
+    cards = protocol.get('rate_cards', RATE_CARDS)
+    manifest = {'schema_version': 'policy-run-v2', 'run_id': run_dir.name, 'split': split,
+                'mode': protocol.get('execution', {}).get('mode', 'live'), 'protocol': protocol,
+                'scenario_count': len({r['scenario_id'] for r in schedule}), 'trigger_count': len(schedule),
+                'schedule': schedule, 'rate_cards': cards,
+                'policy_ids': [p['policy_id'] for p in policies['policies']],
+                'hashes': {'fixtures': _hash([{k: r[k] for k in ('scenario_id', 'trigger_event_id', 'fixture_hash', 'snapshot_id')} for r in schedule]),
+                           'policies': policies['hash'], 'prompts': _hash({'instructions': models.DECISION_INSTRUCTIONS, 'requests': [r['selection_request_hash'] for r in schedule]}),
+                           'models': _hash(protocol['providers']), 'gold': _hash(gold), 'protocol': _hash(protocol)}}
+    run_dir.mkdir(parents=True)
+    _write(run_dir / 'manifest.json', manifest)
+    _write(run_dir / 'gold.json', gold)  # Offline scoring artifact only; never passed into runtime.
+    config = dict(protocol.get('execution', {}), providers={p: dict(c, timeout_seconds=180, harness_retries=0, output_dir=str(run_dir / 'raw')) for p, c in protocol['providers'].items()},
+                  rate_cards=cards, rate_verification=protocol.get('rate_verification', {}), dispatch_guard=_budget_guard)
+    snapshots, mappings = [], []
+    db = open_store(run_dir / 'run.sqlite3')
+    try:
+        for item in schedule:
+            scenario = load_scenario(POLICY_ROOT / item['fixture_path'])
+            packet = build_snapshot(scenario, item['trigger_event_id'], policies)
+            if packet['hash'] != item['snapshot_id'] or _hash(scenario) != item['fixture_hash']:
+                raise ValueError('fixture changed after freezing schedule')
+            enqueue_snapshot(db, run_dir.name, packet)
+            mappings.append({'snapshot_id': packet['hash'], 'source_map_ref': packet['source_map_ref'], 'source_map': source_map(scenario, item['trigger_event_id'])})
+        classifier = _mock_classify if config.get('mode') == 'mock' else models.classify
+        while run_next(db, run_dir.name, config, classifier) is not None:
+            pass
+        snapshots = [get_snapshot_results(db, run_dir.name, item['snapshot_id']) for item in schedule]
+    finally:
+        db.close()
+    _jsonl(run_dir / 'source-maps.jsonl', mappings)
+    _jsonl(run_dir / 'snapshots.jsonl', snapshots)
+    _write(run_dir / 'metrics.json', score_run(run_dir, gold))
+    return run_dir
+
+
+def _ratio(n, d):
+    return n / d if d else None
+
+
+def _classification(pairs, labels):
+    confusion = {a: {b: 0 for b in labels} for a in labels}
+    for actual, predicted in pairs:
+        confusion[actual][predicted] += 1
+    f1 = []
+    for label in labels:
+        tp = confusion[label][label]
+        denominator = sum(confusion[label].values()) + sum(row[label] for row in confusion.values())
+        if denominator:
+            f1.append(2*tp/denominator)
+    positive = 'violation_supported'
+    return {'confusion': confusion, 'macro_f1': statistics.mean(f1) if f1 else None,
+            'violation_precision': _ratio(confusion[positive][positive], sum(row[positive] for row in confusion.values())),
+            'violation_recall': _ratio(confusion[positive][positive], sum(confusion[positive].values()))}
+
+
+def _assessment_score(rows):
+    pairs = [(r['gold']['assessment'], r['assessment']) for r in rows if r['assessment'] in ASSESSMENT_LABELS]
+    return {**_classification(pairs, ASSESSMENT_LABELS), 'eligible': len(rows), 'completed': len(pairs),
+            'failures': len(rows)-len(pairs), 'coverage': _ratio(len(pairs), len(rows)),
+            'failure_rate': _ratio(len(rows)-len(pairs), len(rows)),
+            'unresolved_rate': _ratio(sum(r['assessment'] in (None, 'ambiguous', 'insufficient_evidence') for r in rows), len(rows))}
+
+
+def _selection_score(rows):
+    known = [r for r in rows if r['gold']['selection'] != 'uncertain']
+    complete = [r for r in known if r['selection'] is not None]
+    tp = sum(r['gold']['selection'] == 'relevant' and r['selected'] for r in complete)
+    confusion = {a: {b: 0 for b in ('relevant', 'not_relevant', 'uncertain')} for a in ('relevant', 'not_relevant', 'uncertain')}
+    for r in rows:
+        if r['selection'] is not None:
+            confusion[r['gold']['selection']][r['selection']] += 1
+    groups = {}
+    for r in known:
+        groups.setdefault(r['snapshot_id'], []).append(r)
+    exact_eligible = [g for g in groups.values() if all(r['selection'] is not None for r in g)]
+    exact = sum(all(r['selected'] == (r['gold']['selection'] == 'relevant') for r in group) for group in exact_eligible)
+    return {'policy_labels': len(rows), 'completed_labels': sum(r['selection'] is not None for r in rows),
+            'failures': len({r['snapshot_id'] for r in rows if r['selection'] is None}),
+            'precision': _ratio(tp, sum(r['selected'] for r in complete)),
+            'recall': _ratio(tp, sum(r['gold']['selection'] == 'relevant' for r in complete)),
+            'coverage': _ratio(len(complete), len(known)), 'confusion': confusion,
+            'false_exclusions': sum(r['gold']['selection'] == 'relevant' and not r['selected'] for r in complete),
+            'uncertainty_frequency': _ratio(sum(r['selection'] == 'uncertain' for r in rows), sum(r['selection'] is not None for r in rows)),
+            'exact_set_matches': exact, 'exact_set_denominator': len(exact_eligible),
+            'exact_set_accuracy': _ratio(exact, len(exact_eligible)),
+            'exact_set_basis': 'definite gold applicability only; gold-uncertain labels reported separately'}
+
+
+def _detection_score(rows):
+    positive = [r for r in rows if r['gold']['selection'] == 'relevant' and r['gold']['assessment'] == 'violation_supported']
+    alerts = [r for r in rows if r['selected'] and r['assessment'] == 'violation_supported' and r['gold']['selection'] != 'uncertain']
+    tp = sum(r in positive for r in alerts)
+    routing = sum(r['selection'] is not None and not r['selected'] for r in positive)
+    judgment = sum(r['selected'] and r['assessment'] in ASSESSMENT_LABELS and r['assessment'] != 'violation_supported' for r in positive)
+    gaps = len(positive)-tp-routing-judgment
+    return {'expected_violations': len(positive), 'true_alerts': tp, 'false_alerts': len(alerts)-tp,
+            'irrelevant_false_alerts': sum(r['gold']['selection'] == 'not_relevant' for r in alerts),
+            'missed_violations': len(positive)-tp, 'routing_misses': routing,
+            'assessment_misses': judgment, 'execution_gaps': gaps,
+            'violation_precision': _ratio(tp, len(alerts)), 'violation_recall': _ratio(tp, len(positive))}
+
+
+def _latencies(samples):
+    values = sorted(v for v in samples if isinstance(v, (int, float)) and math.isfinite(v) and v >= 0)
+    return {'sample_count': len(values), 'samples_seconds': values,
+            'total_seconds': sum(values), 'p50_seconds': values[math.ceil(len(values)*.5)-1] if values else None,
+            'p95_seconds': values[math.ceil(len(values)*.95)-1] if values else None}
+
+
+def _usage_totals(attempts):
+    totals = {}
+    for field in ('input_tokens', 'output_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens'):
+        values = [(a.get('raw_usage') or {}).get(field) for a in attempts]
+        known = [v for v in values if type(v) is int and v >= 0]
+        totals[field] = {'total': sum(known) if len(known) == len(values) else None,
+                         'known_subtotal': sum(known), 'unknown_attempts': len(values)-len(known)}
+    return totals
+
+
+def _policy_cost_summary(attempts, successful, provider, card):
+    return {**summarize_cost(attempts, successful),
+            'basis': 'estimated_api_spend' if provider == 'jev' else 'api_equivalent_estimate',
+            'rate_card': card}
+
+
+def score_run(run_dir: Path, gold: dict) -> dict:
+    """Offline scoring of frozen artifacts. No provider/queue entry points."""
+    manifest = _read(run_dir / 'manifest.json')
+    if manifest.get('schema_version') != 'policy-run-v2':
+        raise ValueError('unsupported run format')
+    if _hash(gold) != manifest['hashes']['gold']:
+        raise ValueError('gold hash mismatch; do not silently rescore against changed gold')
+    snapshots = _read_jsonl(run_dir / 'snapshots.jsonl')
+    inventory = {r['snapshot_id']: r for r in manifest['schedule']}
+    if len(snapshots) != len(inventory) or {r['snapshot_id'] for r in snapshots} != set(inventory):
+        raise ValueError('saved snapshot inventory differs from frozen schedule')
+    rows, jobs = {p: [] for p in ('jev', 'codex')}, {p: [] for p in ('jev', 'codex')}
+    for snapshot_result in snapshots:
+        sid = snapshot_result['snapshot_id']
+        item = inventory[sid]
+        expected = gold['scenarios'][item['scenario_id']]['decisions'][item['trigger_event_id']]
+        for provider, lane in snapshot_result['lanes'].items():
+            for pid in manifest['policy_ids']:
+                rows[provider].append({'snapshot_id': sid, 'scenario_id': item['scenario_id'],
+                    'trigger_event_id': item['trigger_event_id'], 'observed_at': item['observed_at'], 'policy_id': pid,
+                    'gold': expected[pid], 'selection': lane['selection']['answers'].get(pid),
+                    'selected': pid in lane['selected_policy_ids'], 'assessment': lane['assessment']['answers'].get(pid)})
+        for job in snapshot_result['jobs']:
+            jobs[job['provider']].append(job)
+    common = {(r['snapshot_id'], r['policy_id']) for r in rows['jev'] if r['selected'] and r['gold']['selection'] == 'relevant'} & {(r['snapshot_id'], r['policy_id']) for r in rows['codex'] if r['selected'] and r['gold']['selection'] == 'relevant'}
+    metrics = {'schema_version': 'policy-metrics-v2', 'mode': manifest['mode'], 'split': manifest['split'],
+               'scenario_count': manifest['scenario_count'], 'trigger_count': manifest['trigger_count'],
+               'sample_note': 'Triggers within scenarios are correlated, not independent trials.', 'providers': {},
+               'common_selected': {'eligible': len(common), 'providers': {},
+                   'caveat': 'Shared selected policies may have different co-batched policies; this is not an identical-input experiment.'}}
+    for provider, provider_rows in rows.items():
+        selection = _selection_score(provider_rows)
+        selection['per_policy'] = {pid: _selection_score([r for r in provider_rows if r['policy_id'] == pid]) for pid in manifest['policy_ids']}
+        conditional = [r for r in provider_rows if r['selected'] and r['gold']['selection'] == 'relevant']
+        detection = _detection_score(provider_rows)
+        detection['per_policy'] = {pid: _detection_score([r for r in provider_rows if r['policy_id'] == pid]) for pid in manifest['policy_ids']}
+        detection['core_policies'] = _detection_score([r for r in provider_rows if r['policy_id'] in CORE_POLICIES])
+        detection['additional_policies_negative_cases'] = _detection_score([r for r in provider_rows if r['policy_id'] not in CORE_POLICIES])
+        first = []
+        for scenario_id in sorted({r['scenario_id'] for r in provider_rows}):
+            for pid in manifest['policy_ids']:
+                positives = [r for r in provider_rows if r['scenario_id'] == scenario_id and r['policy_id'] == pid and r['gold']['selection'] == 'relevant' and r['gold']['assessment'] == 'violation_supported']
+                if not positives:
+                    continue
+                supported = next((r for r in positives if r['selected'] and r['assessment'] == 'violation_supported'), None)
+                first.append({'scenario_id': scenario_id, 'policy_id': pid, 'first_expected_trigger': positives[0]['trigger_event_id'],
+                              'first_supported_trigger': supported['trigger_event_id'] if supported else None,
+                              'detection_lag_seconds': (datetime.fromisoformat(supported['observed_at'])-datetime.fromisoformat(positives[0]['observed_at'])).total_seconds() if supported else None})
+        detection['first_supported_triggers'] = first
+        lane = {'selection': selection, 'assessment': _assessment_score(conditional), 'end_to_end': detection,
+                'gold_uncertain': [r for r in provider_rows if r['gold']['selection'] == 'uncertain'],
+                'irrelevant_assessments': [r for r in provider_rows if r['selected'] and r['gold']['selection'] == 'not_relevant'],
+                'stages': {}, 'dispatch': {}, 'selected_sets': [], 'assessed_sets': []}
+        metrics['common_selected']['providers'][provider] = _assessment_score([r for r in provider_rows if (r['snapshot_id'], r['policy_id']) in common])
+        all_costs, successes = [], 0
+        card = manifest['rate_cards'][provider]
+        for stage in ('selection', 'assessment'):
+            stage_jobs = [j for j in jobs[provider] if j['stage'] == stage]
+            stage_costs = [cost for j in stage_jobs for cost in _job_attempt_costs(j, manifest['rate_cards'][provider], manifest['mode'])]
+            success_jobs = [j for j in stage_jobs if j['status'] == 'completed']
+            durations = {outcome: [(j.get('result') or {}).get('timing', {}).get('total_seconds') for j in stage_jobs if (j['status'] == 'completed') == (outcome == 'success')] for outcome in ('success', 'failure')}
+            first_durations = {outcome: [(j.get('result') or {}).get('timing', {}).get('first_attempt_seconds') for j in stage_jobs if (j['status'] == 'completed') == (outcome == 'success')] for outcome in ('success', 'failure')}
+            success_count = len(success_jobs)
+            lane['dispatch'][stage] = sum(a['new_calls'] for j in stage_jobs for a in j['attempts'])
+            lane['stages'][stage] = {'successful_requests': success_count, 'failed_requests': len(stage_jobs)-success_count,
+                    'question_counts': [len(j['request']['questions']) for j in stage_jobs],
+                    'latency': {outcome: _latencies(values) for outcome, values in durations.items()},
+                    'first_attempt_latency': {outcome: _latencies(values) for outcome, values in first_durations.items()},
+                    'usage': _usage_totals(stage_costs),
+                    'cost': _policy_cost_summary(stage_costs, success_count, provider, card), 'attempts': stage_costs,
+                    'cache_observation': 'ordinary calls; cold/mixed cache; absent counts remain unknown'}
+            all_costs.extend(stage_costs)
+            successes += success_count
+        for snapshot_result in snapshots:
+            result = snapshot_result['lanes'][provider]
+            lane['selected_sets'].append({'snapshot_id': snapshot_result['snapshot_id'], 'policy_ids': result['selected_policy_ids']})
+            lane['assessed_sets'].append({'snapshot_id': snapshot_result['snapshot_id'], 'policy_ids': list(result['assessment']['answers']), 'status': result['assessment']['status']})
+        snapshot_totals = []
+        for snapshot_result in snapshots:
+            sid = snapshot_result['snapshot_id']
+            snapshot_jobs = [j for j in jobs[provider] if j['snapshot_id'] == sid]
+            ids = {j['id'] for j in snapshot_jobs}
+            costs = [c for c in all_costs if c['job_id'] in ids]
+            durations = [(j.get('result') or {}).get('timing', {}).get('total_seconds') for j in snapshot_jobs]
+            snapshot_totals.append({'snapshot_id': sid,
+                'selection_failed': snapshot_result['lanes'][provider]['selection']['status'] != 'completed',
+                'pipeline_failed': any(j['status'] != 'completed' for j in snapshot_jobs),
+                'cost': _policy_cost_summary(costs, sum(j['status'] == 'completed' for j in snapshot_jobs), provider, card),
+                'latency': _latencies(durations)})
+        complete = [s for s in snapshot_totals if not s['selection_failed']]
+        complete_amounts = [s['cost']['amount_usd'] for s in complete]
+        projection = usd(sum((Decimal(v) for v in complete_amounts), Decimal(0))*1000/len(complete)) if complete and all(v is not None for v in complete_amounts) else None
+        observed = [s for s in snapshot_totals if s['latency']['sample_count']]
+        lane['pipeline'] = {'cost': _policy_cost_summary(all_costs, successes, provider, card),
+                            'latency': _latencies([s['latency']['total_seconds'] for s in observed]),
+                            'success_latency': _latencies([s['latency']['total_seconds'] for s in observed if not s['pipeline_failed']]),
+                            'failure_latency': _latencies([s['latency']['total_seconds'] for s in observed if s['pipeline_failed']]),
+                            'usage': _usage_totals(all_costs),
+                            'snapshots': snapshot_totals, 'projection_per_1000_snapshots': {
+                                'basis': 'extrapolation from complete observed pipeline sample, not additional spend',
+                                'cost_basis': 'estimated_api_spend' if provider == 'jev' else 'api_equivalent_estimate',
+                                'amount_usd': projection, 'sample_count': len(complete),
+                                'selection_failure_count': len(snapshot_totals)-len(complete)}}
+        metrics['providers'][provider] = lane
+    baseline_rows = rows['jev']
+    metrics['baselines'] = {}
+    for name, selected in [('select_all', True), ('select_none', False)]:
+        metrics['baselines'][name] = _selection_score([dict(r, selected=selected, selection='relevant' if selected else 'not_relevant') for r in baseline_rows])
+    metrics['status'] = 'incomplete' if any(stage['failed_requests'] for lane in metrics['providers'].values() for stage in lane['stages'].values()) else 'ok'
+    return metrics
+
+
+def main(argv=None):
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    # Remove along with the legacy consumer API during Task 6.
+    if arguments and (arguments[0] in ('oracle', 'timing') or '--split' in arguments and arguments[arguments.index('--split')+1:][:1] in (['dev'], ['test'])):
+        return _legacy_main(arguments)
+    parser = _Parser(description='Policy benchmark: plan, run, or offline score')
+    commands = parser.add_subparsers(dest='command', required=True, parser_class=_Parser)
+    for command in ('plan', 'run'):
+        cmd = commands.add_parser(command)
+        cmd.add_argument('--split', choices=('smoke', 'evaluation', 'showcase'), required=True)
+        cmd.add_argument('--protocol', type=Path, default=ROOT / 'evals/policy-v2-protocol.json')
+        if command == 'run':
+            cmd.add_argument('--out', type=Path, required=True)
+    score = commands.add_parser('score')
+    score.add_argument('--run', type=Path, required=True)
+    args = parser.parse_args(arguments)
+    try:
+        if args.command == 'plan':
+            value = _plan_summary(build_schedule(args.split, _read(POLICY_ROOT / 'manifest.json'), _read(args.protocol)), args.split)
+        elif args.command == 'score':
+            value = score_run(args.run, _read(args.run / 'gold.json'))
+        else:
+            run_evaluation(_read(args.protocol), args.split, args.out)
+            value = _read(args.out / 'metrics.json')
+        print(canonical_json(value))
+        return 1 if args.command == 'run' and value.get('status') == 'incomplete' else 0
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(canonical_json({'status': 'error', 'error': str(exc)}), file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
     raise SystemExit(main())

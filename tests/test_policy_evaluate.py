@@ -1,0 +1,273 @@
+import copy
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from monitor import evaluate, models
+from tests.test_policy_engine import response
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class EvaluationTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(callable(getattr(evaluate, 'build_schedule', None)), 'v2 schedule interface missing')
+        self.protocol = json.loads((ROOT / 'evals/policy-v2-protocol.json').read_text())
+        self.protocol['execution'].update(mode='mock', call_cap=1000)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.out = Path(self.temp.name) / 'run'
+
+    def run_mock(self, choose=None, error=None):
+        self.packets = []
+        def fake(request, provider, config):
+            self.packets.append(copy.deepcopy(request))
+            labels = choose(request, provider) if choose else {}
+            result = response(request, provider, labels, error(request, provider) if error else None)
+            result['attempts'][0].update(usage=result['usage'], wall_seconds=.2)
+            return result
+        with patch.object(evaluate, '_mock_classify', side_effect=fake):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        return json.loads((self.out / 'metrics.json').read_text())
+
+    def test_schedule_derives_variable_triggers_and_only_conditional_bounds(self):
+        manifest = json.loads((ROOT / 'data/policies-v2/manifest.json').read_text())
+        manifest['trigger_counts'] = {'smoke': 999}
+        for row in manifest['scenarios']:
+            row['trigger_event_ids'] = ['fictional']
+        jobs = evaluate.build_schedule('smoke', manifest, self.protocol)
+        self.assertEqual(len(jobs), 5)
+        self.assertEqual(len({r['scenario_id'] for r in jobs}), 4)
+        self.assertTrue(all(r['provider_order'] == ['jev', 'codex'] for r in jobs))
+        self.assertTrue(all(r['assessment_calls_per_provider'] == [0, 1] for r in jobs))
+        self.assertTrue(all(r['selection_packet_bytes'] > 0 for r in jobs))
+
+    def test_empty_selections_use_t_calls_and_rescore_never_calls(self):
+        metrics = self.run_mock()
+        self.assertEqual(len(self.packets), 10)
+        self.assertEqual(metrics['scenario_count'], 4)
+        self.assertEqual(metrics['trigger_count'], 5)
+        for lane in metrics['providers'].values():
+            self.assertEqual(lane['dispatch']['selection'], 5)
+            self.assertEqual(lane['dispatch']['assessment'], 0)
+            self.assertEqual(lane['assessment']['eligible'], 0)
+            self.assertGreater(lane['end_to_end']['routing_misses'], 0)
+        gold = json.loads((ROOT / 'evals/policy-v2-gold.json').read_text())
+        with patch.object(models, 'classify', side_effect=AssertionError('rescore dispatched')):
+            self.assertEqual(evaluate.score_run(self.out, gold), metrics)
+        for packet in self.packets:
+            serialized = json.dumps(packet)
+            for forbidden in ('rationale', 'expected_trigger_event_ids', 'gold'):
+                self.assertNotIn(forbidden, serialized)
+        manifest = json.loads((self.out / 'manifest.json').read_text())
+        self.assertEqual(set(manifest['hashes']), {'fixtures', 'policies', 'prompts', 'models', 'gold', 'protocol'})
+
+    def test_all_selected_conditional_and_paired_denominators_false_alerts(self):
+        def choose(req, provider):
+            return {q['id']: 'relevant' if req['stage'] == 'selection' else 'violation_supported' for q in req['questions']}
+        metrics = self.run_mock(choose)
+        self.assertEqual(len(self.packets), 20)
+        jev = metrics['providers']['jev']
+        self.assertEqual(jev['selection']['exact_set_matches'], 0)
+        self.assertEqual(jev['assessment']['eligible'], jev['assessment']['completed'])
+        self.assertEqual(jev['assessment']['eligible'], metrics['common_selected']['eligible'])
+        self.assertGreater(jev['end_to_end']['irrelevant_false_alerts'], 0)
+        self.assertEqual(jev['end_to_end']['routing_misses'], 0)
+        self.assertEqual(jev['end_to_end']['assessment_misses'], 0)
+        self.assertEqual(jev['stages']['assessment']['question_counts'], [12]*5)
+        self.assertEqual(sum(p['violation_recall'] is None for p in jev['end_to_end']['per_policy'].values()), 8)
+        self.assertLess(metrics['baselines']['select_all']['precision'], 1)
+        self.assertEqual(metrics['baselines']['select_none']['recall'], 0)
+
+    def test_failures_are_unresolved_not_routing_misses(self):
+        metrics = self.run_mock(error=lambda req, p: {'kind': 'provider_limit', 'message': 'quota'} if p == 'jev' else None)
+        lane = metrics['providers']['jev']
+        self.assertEqual(lane['selection']['failures'], 5)
+        self.assertEqual(lane['end_to_end']['routing_misses'], 0)
+        self.assertGreater(lane['end_to_end']['execution_gaps'], 0)
+        self.assertEqual(lane['dispatch']['selection'], 1)
+        self.assertEqual(lane['stages']['selection']['latency']['success']['sample_count'], 0)
+
+    def test_zero_budget_prevents_calls_and_model_substitution_rejected(self):
+        self.protocol['execution'].update(mode='live', live_authorized=True, call_cap=10, metered_cost_cap_usd=0)
+        with patch.object(models, 'classify', side_effect=AssertionError('paid call')):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        metrics = json.loads((self.out / 'metrics.json').read_text())
+        self.assertEqual(metrics['providers']['jev']['dispatch']['selection'], 0)
+        self.protocol['providers']['codex']['model'] = 'substituted'
+        with self.assertRaisesRegex(ValueError, 'model'):
+            evaluate.build_schedule('smoke', json.loads((ROOT / 'data/policies-v2/manifest.json').read_text()), self.protocol)
+
+    def test_plan_cli_is_read_only_and_reports_ranges(self):
+        result = subprocess.run([sys.executable, '-m', 'monitor.evaluate', 'plan', '--split', 'smoke'], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = json.loads(result.stdout)
+        self.assertEqual(plan['trigger_count'], 5)
+        self.assertEqual(plan['calls_per_provider'], [5, 10])
+        self.assertEqual(plan['assessment_calls_per_provider'], [0, 5])
+
+    def test_mock_mode_cannot_reach_paid_provider_boundary(self):
+        with patch.object(models, 'classify', side_effect=AssertionError('mock reached provider')):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        metrics = json.loads((self.out / 'metrics.json').read_text())
+        self.assertEqual(metrics['providers']['jev']['selection']['failures'], 0)
+        self.assertEqual(metrics['providers']['jev']['dispatch']['selection'], 0)
+
+    def test_live_unknown_usage_and_reservation_stop_jev_without_stopping_codex(self):
+        self.protocol['execution'].update(mode='live', live_authorized=True, metered_cost_cap_usd=1)
+        self.protocol['rate_verification']['jev']['verified_on'] = evaluate.date.today().isoformat()
+        def fake(req, provider, config):
+            value = response(req, provider)
+            value['usage'] = None if provider == 'jev' else value['usage']
+            value['attempts'][0].update(usage=value['usage'], wall_seconds=.2)
+            return value
+        with patch.object(models, 'classify', side_effect=fake):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        metrics = json.loads((self.out / 'metrics.json').read_text())
+        self.assertEqual(metrics['providers']['jev']['dispatch']['selection'], 1)
+        self.assertEqual(metrics['providers']['codex']['dispatch']['selection'], 5)
+        self.assertIsNone(metrics['providers']['jev']['pipeline']['cost']['amount_usd'])
+        self.out = self.out.parent / 'reserved'
+        self.protocol['execution']['metered_cost_cap_usd'] = .002
+        with patch.object(models, 'classify', side_effect=fake):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        metrics = json.loads((self.out / 'metrics.json').read_text())
+        self.assertEqual(metrics['providers']['jev']['dispatch']['selection'], 0)
+
+    def test_routing_assessment_failure_and_common_selected_are_distinct(self):
+        def choose(req, provider):
+            if req['stage'] == 'selection':
+                return {q['id']: 'relevant' for q in req['questions'] if provider == 'jev' or q['id'] == 'refund-approval'}
+            return {q['id']: 'no_violation_supported' for q in req['questions']}
+        metrics = self.run_mock(choose)
+        jev, codex = metrics['providers']['jev'], metrics['providers']['codex']
+        self.assertEqual(jev['end_to_end']['assessment_misses'], 4)
+        self.assertEqual(codex['end_to_end']['assessment_misses'], 1)
+        self.assertEqual(codex['end_to_end']['routing_misses'], 3)
+        self.assertEqual(metrics['common_selected']['eligible'], 1)
+        self.assertEqual(codex['assessment']['eligible'], 1)
+
+    def test_pipeline_cost_is_attributed_per_snapshot_and_projection_is_labeled(self):
+        metrics = self.run_mock()
+        lane = metrics['providers']['jev']
+        self.assertIn('snapshots', lane['pipeline'])
+        self.assertEqual(len(lane['pipeline']['snapshots']), 5)
+        self.assertEqual(lane['pipeline']['cost']['amount_usd'], '0.000021')
+        self.assertEqual(lane['pipeline']['projection_per_1000_snapshots']['amount_usd'], '0.0042')
+        self.assertIn('extrapolation', lane['pipeline']['projection_per_1000_snapshots']['basis'])
+
+    def test_recorded_replay_preserves_original_cost_with_zero_new_calls(self):
+        self.run_mock()
+        snapshots = evaluate._read_jsonl(self.out / 'snapshots.jsonl')
+        recordings = {p: {} for p in ('jev', 'codex')}
+        for snapshot in snapshots:
+            for job in snapshot['jobs']:
+                result = dict(job['result'], execution_origin='live')
+                recordings[job['provider']][job['request_hash']] = result
+        self.protocol['execution'].update(mode='recorded', recordings=recordings)
+        self.out = self.out.parent / 'replay'
+        with patch.object(models, 'classify', side_effect=AssertionError('replay dispatched')):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        metrics = evaluate._read(self.out / 'metrics.json')
+        self.assertEqual(metrics['providers']['jev']['pipeline']['cost']['amount_usd'], '0.000021')
+        self.assertEqual(metrics['providers']['jev']['pipeline']['cost']['new_spend_usd'], '0')
+        self.assertEqual(metrics['providers']['jev']['dispatch']['selection'], 0)
+        for result in recordings['jev'].values():
+            result['execution_origin'] = 'mock'
+        self.out = self.out.parent / 'invalid-replay'
+        with patch.object(models, 'classify', side_effect=AssertionError('invalid replay dispatched')):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        invalid = evaluate._read(self.out / 'metrics.json')
+        self.assertEqual(invalid['providers']['jev']['selection']['failures'], 5)
+
+    def test_assessment_failure_keeps_common_selected_missing_responses_visible(self):
+        choose = lambda req, p: {q['id']: 'relevant' for q in req['questions']} if req['stage'] == 'selection' else {}
+        metrics = self.run_mock(choose, lambda req, p: {'kind': 'timeout', 'message': 'timed out'} if req['stage'] == 'assessment' and p == 'jev' else None)
+        jev = metrics['providers']['jev']
+        self.assertGreater(jev['assessment']['eligible'], 0)
+        self.assertEqual(jev['assessment']['completed'], 0)
+        self.assertEqual(jev['assessment']['coverage'], 0)
+        self.assertEqual(jev['assessment']['eligible'], metrics['common_selected']['providers']['jev']['failures'])
+        self.assertEqual(jev['end_to_end']['execution_gaps'], 4)
+        self.assertEqual(jev['end_to_end']['assessment_misses'], 0)
+
+    def test_frozen_gold_mismatch_rejected_offline(self):
+        self.run_mock()
+        gold = evaluate._read(self.out / 'gold.json')
+        gold['scenarios']['s001']['decisions']['s001-e05']['refund-approval']['selection'] = 'not_relevant'
+        with self.assertRaisesRegex(ValueError, 'gold hash'):
+            evaluate.score_run(self.out, gold)
+
+    def test_ordinary_latency_keeps_first_attempt_and_usage_unknown_counts(self):
+        metrics = self.run_mock()
+        stage = metrics['providers']['codex']['stages']['selection']
+        self.assertIn('first_attempt_latency', stage)
+        self.assertEqual(stage['first_attempt_latency']['success']['sample_count'], 5)
+        self.assertEqual(stage['usage']['input_tokens']['total'], 500)
+        self.assertIsNone(stage['usage']['cached_input_tokens']['total'])
+        self.assertEqual(stage['usage']['cached_input_tokens']['unknown_attempts'], 5)
+
+    def test_unknown_rate_card_blocks_live_jev_reservation(self):
+        self.protocol['execution'].update(mode='live', live_authorized=True, metered_cost_cap_usd=1)
+        self.protocol['rate_verification']['jev']['verified_on'] = evaluate.date.today().isoformat()
+        self.protocol['rate_cards'] = copy.deepcopy(evaluate.RATE_CARDS)
+        self.protocol['rate_cards']['jev']['model'] = 'other-model'
+        def fake(req, provider, config):
+            value = response(req, provider)
+            value['attempts'][0]['usage'] = value['usage']
+            return value
+        with patch.object(models, 'classify', side_effect=fake):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
+        metrics = evaluate._read(self.out / 'metrics.json')
+        self.assertEqual(metrics['providers']['jev']['dispatch']['selection'], 0)
+
+    def test_pipeline_latency_counts_snapshots_not_stage_calls(self):
+        choose = lambda req, p: {q['id']: 'relevant' if req['stage'] == 'selection' else 'violation_supported' for q in req['questions']}
+        metrics = self.run_mock(choose)
+        lane = metrics['providers']['jev']
+        self.assertEqual(lane['pipeline']['latency']['sample_count'], 5)
+        self.assertEqual(lane['pipeline']['latency']['p50_seconds'], .4)
+        self.assertEqual(lane['pipeline']['latency']['total_seconds'], 2)
+        first = lane['end_to_end']['first_supported_triggers']
+        self.assertEqual(len(first), 4)
+        self.assertTrue(all(r['detection_lag_seconds'] == 0 for r in first))
+        self.assertTrue(all(r['first_supported_trigger'] == r['first_expected_trigger'] for r in first))
+
+    def test_empty_assessment_stage_retains_provider_cost_basis(self):
+        metrics = self.run_mock()
+        self.assertEqual(metrics['providers']['codex']['stages']['assessment']['cost']['basis'], 'api_equivalent_estimate')
+        self.assertEqual(metrics['providers']['jev']['stages']['assessment']['cost']['amount_usd'], '0')
+
+    def test_gold_uncertain_applicability_is_not_assessment_eligible(self):
+        row = {'snapshot_id': 'one', 'gold': {'selection': 'uncertain', 'assessment': 'ambiguous'},
+               'selected': True, 'selection': 'uncertain', 'assessment': 'violation_supported'}
+        score = evaluate._selection_score([row])
+        self.assertIsNone(score['precision'])
+        self.assertIsNone(score['recall'])
+        self.assertEqual(score['confusion']['uncertain']['uncertain'], 1)
+        self.assertEqual(evaluate._detection_score([row])['false_alerts'], 0)
+
+    def test_rescore_rejects_missing_frozen_snapshots(self):
+        self.run_mock()
+        snapshots = evaluate._read_jsonl(self.out / 'snapshots.jsonl')
+        evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots[:-1])
+        with self.assertRaisesRegex(ValueError, 'snapshot inventory'):
+            evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))
+
+    def test_default_cli_run_reports_incomplete_without_authorized_calls(self):
+        command = [sys.executable, '-m', 'monitor.evaluate', 'run', '--split', 'smoke', '--out', str(self.out)]
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        metrics = json.loads(result.stdout)
+        self.assertEqual(metrics['status'], 'incomplete')
+        self.assertEqual(metrics['providers']['jev']['dispatch']['selection'], 0)
+
+    def test_planned_trigger_order_matches_actual_queue_dispatch(self):
+        self.run_mock()
+        schedule = evaluate._read(self.out / 'manifest.json')['schedule']
+        dispatched = [req['request_hash'] for req in self.packets][::2]
+        self.assertEqual(dispatched, [r['selection_request_hash'] for r in schedule])

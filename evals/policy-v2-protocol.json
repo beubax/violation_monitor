@@ -1,0 +1,16 @@
+{
+  "version": "policy-protocol-v2",
+  "policy_version": "policies-v2",
+  "prompt_version": "policy-questions-v2",
+  "seed": 42,
+  "timeout_seconds": 180,
+  "harness_retries": 0,
+  "global_concurrency": 1,
+  "providers": {
+    "jev": {"model": "jev-1.13.0", "reasoning_effort": null, "maximum_input_tokens_per_attempt": 64000},
+    "codex": {"model": "gpt-5.6-sol", "reasoning_effort": "high"}
+  },
+  "execution": {"mode": "live", "live_authorized": false, "call_cap": 0, "metered_cost_cap_usd": 0},
+  "rate_verification": {"jev": {"verified_on": "2026-10-04", "source": "https://docs.typesafe.ai/models.md"}, "codex": {"verified_on": "2026-10-04", "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol"}},
+  "usage_mapping": {"version": "policy-usage-v2-unknown-cli-semantics", "cli_version_checked": "codex-cli 0.156.1", "codex_input_semantics": null, "reason": "Public CLI usage examples do not establish cache-write inclusion semantics; retain raw fields and leave exact estimate unknown."}
+}

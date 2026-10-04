@@ -1,0 +1,36 @@
+# Task 4 — benchmark schedule, scores and budget accounting
+
+Implemented in `monitor/evaluate.py` in place, with `monitor/policy_cost.py`, the fixed `evals/policy-v2-protocol.json`, and focused evaluator/cost tests. Temporary v1 entry points remain marked for removal in Task 6; no second evaluator module was introduced.
+
+## Delivered
+
+- `build_schedule`, `run_evaluation`, `score_run`, and CLI `plan`, `run`, `score` support smoke/evaluation/showcase. Planning only reads fixtures and derives triggers. Smoke: 4 scenarios/5 triggers; evaluation: 44/67; showcase: 2/5. Evaluation bounds are 67 selection plus 0–67 assessment calls per provider, 134–268 overall before errors/stops. Ordinary calls supply timing; no warm-up or timing-only jobs.
+- Protocol pins Jev 1.13.0 and GPT-5.6 Sol/high, seed 42, retries 0, timeout 180, and global concurrency 1. Live authorization is false and numeric caps zero. The queue runs with a conservative 64,000-input-token Jev reservation and dated price verification. Unknown per-attempt metered usage prevents further paid Jev dispatch. Quota stops remain provider-local. Invalid model substitutions are rejected before schedule/run.
+- Runs freeze fixture, policy, prompt, model, gold and protocol hashes plus the full dated rate cards before queue execution. Gold is a separate scoring artifact and is never passed to the queue or model request builder. Saved artifacts are `manifest.json`, `gold.json`, `run.sqlite3`, `snapshots.jsonl`, `source-maps.jsonl`, and `metrics.json`; real classifier raw artifacts use the run's `raw` directory.
+- Metrics separate selection over 12 policies, conditional assessment with explicit eligible/completed/failure/coverage denominators, common-selected paired results, and end-to-end routing misses, judgment misses, execution gaps and false alerts. Gold-uncertain applicability is separate. Per-policy recall is null without positives; core and eight additional policies have separate summaries. Select-all/select-none baselines, scenario counts, first supported trigger, and detection lag are retained.
+- Stage and pipeline reports preserve raw/normalized usage, unknown cache counts, first-attempt and total latency, success/failure counts, selected/assessed sets, question counts, snapshot costs, and a labeled per-1,000-snapshot projection. Pipeline latency samples are snapshots rather than individual stage calls. A disabled/failed CLI run returns an incomplete status and exit code 1.
+- Decimal USD strings preserve disjoint U/C/W/O accounting, context multipliers, failed/retried attempt spend, known partial subtotals, missing-field reasons, zero denominators, and distinct Jev/Codex bases. Retry spend per attempted stage request uses unique request IDs. Replay records zero new calls/spend while retaining original attributed cost. Codex subscription dollars always remain null.
+- Built-in mock mode is an explicitly labeled deterministic select-none integration baseline that cannot invoke real provider transports. Recorded mode uses the queue's exact-hash/live-provenance validation.
+
+## TDD and validation
+
+Initial RED: 8 cost tests failed because the cost module was absent; 6 evaluator tests failed because the v2 schedule API was absent. GREEN followed implementation. Additional observed RED→GREEN cycles covered mock transport isolation, disjoint input normalization, retry request denominators, replay zero-spend semantics, unknown rate reservations, first-attempt/cache reporting, pipeline latency sample units, empty-stage cost bases, missing frozen snapshots, and default CLI incomplete status.
+
+- `python3 -m unittest tests.test_policy_cost tests.test_policy_evaluate -v`: 31 tests pass.
+- `python3 -m unittest discover -q`: 227 tests pass (no failures or skips).
+- `git diff --check`: clean.
+- Mock end-to-end smoke: 4 scenarios/5 snapshots, zero new calls for either provider, no gold/rationale in requests, offline `score_run` identical to saved metrics with the real provider boundary forbidden.
+- Read-only evaluation plan: 44 scenarios/67 derived triggers; 67–134 calls/provider, 134–268 overall. Largest full selection DecisionRequest is 50,460 UTF-8 bytes; the capped semantic packet excludes question-envelope overhead, as established by Task 2. No live token-limit claim is made from this byte count.
+
+## Rate and usage evidence / limitations
+
+Installed CLI verified with `codex --version`: `codex-cli 0.156.1` (no model call).
+
+- Opened [GPT-5.6 Sol official model documentation](https://developers.openai.com/api/docs/models/gpt-5.6-sol): $4 input, $0.40 cache-read, $20 output per million; cache-write is 1.25× ordinary input; requests above 272K apply 2× input-category and 1.5× output rates to the whole request.
+- Opened [official prompt-caching documentation](https://developers.openai.com/api/docs/guides/prompt-caching): cache-write input replaces, rather than adds to, ordinary input pricing.
+- Fetched [Jev models documentation](https://docs.typesafe.ai/models.md) with `webcmd web fetch`: $0.042/million input, free output; 64K request/32K state-plus-longest-question context bounds.
+- Opened [official non-interactive CLI documentation](https://learn.chatgpt.com/docs/non-interactive-mode): the usage example includes input/cached-input/output/reasoning fields but does not establish the 0.156.1 cache-write inclusion mapping. The adapter retains raw fields and explicit mapping version/status/reason; exact Codex point estimates stay null when semantics or cache fields are unknown. Pure cost-function tests with explicit disjoint categories still produce $0.0438 and $0.05; Jev input-only produces $0.00042.
+
+No paid provider calls, live pilot, credential access, model availability invocation, or held-out benchmark was performed. Live execution still requires explicit authorization/caps and current dated rate verification. v1 compatibility cleanup is reserved for Task 6.
+
+Search summary: official pages above opened via web retrieval; Jev web retrieval initially failed, then `webcmd --version` and `webcmd web fetch --url https://docs.typesafe.ai/models.md` succeeded. No browser session was used. Remaining evidence gap is the exact CLI usage-category semantics, deliberately represented as unknown.
