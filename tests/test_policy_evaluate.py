@@ -180,9 +180,8 @@ class EvaluationTests(unittest.TestCase):
             result['execution_origin'] = 'mock'
         self.out = self.out.parent / 'invalid-replay'
         with patch.object(models, 'classify', side_effect=AssertionError('invalid replay dispatched')):
-            evaluate.run_evaluation(self.protocol, 'smoke', self.out)
-        invalid = evaluate._read(self.out / 'metrics.json')
-        self.assertEqual(invalid['providers']['jev']['selection']['failures'], 5)
+            with self.assertRaisesRegex(ValueError, 'artifact'):
+                evaluate.run_evaluation(self.protocol, 'smoke', self.out)
 
     def test_assessment_failure_keeps_common_selected_missing_responses_visible(self):
         choose = lambda req, p: {q['id']: 'relevant' for q in req['questions']} if req['stage'] == 'selection' else {}
@@ -357,3 +356,99 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(first['prompt_definitions']['selection'], second['prompt_definitions']['selection'])
         self.assertEqual(len(second['prompt_definitions']['assessment']), 12)
         self.assertTrue(all(req['stage'] == 'selection' for req in self.packets))
+
+    def retry_history(self, non_invoked=False):
+        """A complete saved stage with a failed first attempt and successful retry."""
+        self.run_mock()
+        snapshots = evaluate._read_jsonl(self.out / 'snapshots.jsonl')
+        job = next(j for j in snapshots[0]['jobs'] if j['provider'] == 'jev')
+        failed = copy.deepcopy(job['attempts'][0])
+        error = {'kind': 'io_error' if non_invoked else 'timeout', 'message': 'first attempt failed'}
+        failed.update(status='failed', new_calls=0 if non_invoked else 1)
+        failed['body']['error'] = error
+        result = failed['body']['result']
+        usage = None if non_invoked else {'input_tokens': 1000, 'output_tokens': 20}
+        result.update(error=error, answers={}, usage=usage, raw_usage=usage)
+        result['invocation']['attempts_started'] = 0 if non_invoked else 1
+        result['attempts'][0].update(error=error, usage=usage, raw_usage=usage)
+        result['attempts'][0]['invocation']['started'] = not non_invoked
+        job['attempts'][0]['number'] = 2
+        job['attempts'].insert(0, failed)
+        job['new_calls'] += failed['new_calls']
+        evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+        return snapshots, job, failed
+
+    def test_failed_paid_attempt_is_charged_after_successful_retry(self):
+        self.retry_history()
+        metrics = evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))
+        self.assertEqual(metrics['status'], 'ok')
+        lane = metrics['providers']['jev']
+        self.assertEqual(lane['dispatch']['selection'], 6)
+        self.assertEqual(lane['pipeline']['cost']['amount_usd'], '0.000063')
+        self.assertEqual(lane['pipeline']['cost']['attempt_count'], 6)
+        self.assertEqual(lane['pipeline']['cost']['successful_requests'], 5)
+
+    def test_legitimate_non_invoked_failure_remains_zero_cost_after_retry(self):
+        self.retry_history(non_invoked=True)
+        metrics = evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))
+        lane = metrics['providers']['jev']
+        self.assertEqual(lane['dispatch']['selection'], 5)
+        self.assertEqual(lane['pipeline']['cost']['amount_usd'], '0.000021')
+        self.assertEqual(lane['pipeline']['cost']['attempt_count'], 5)
+
+    def test_failed_retry_history_cannot_hide_corrupt_identity_or_paid_invocations(self):
+        original, _, _ = self.retry_history()
+        gold = evaluate._read(self.out / 'gold.json')
+        for corruption in ('request_hash', 'packet_hash', 'stage', 'model', 'actual_model', 'invocation',
+                           'zero_calls', 'missing_result', 'missing_invocation', 'failed_status',
+                           'claimed_non_invoked_with_usage', 'inner_model'):
+            with self.subTest(corruption=corruption):
+                snapshots = copy.deepcopy(original)
+                job = next(j for j in snapshots[0]['jobs'] if j['provider'] == 'jev')
+                failed = job['attempts'][0]
+                result = failed['body']['result']
+                if corruption in ('request_hash', 'packet_hash', 'stage', 'model', 'actual_model'):
+                    result[corruption] = 'wrong'
+                elif corruption == 'invocation':
+                    result['invocation']['attempts_started'] = 0
+                elif corruption == 'zero_calls':
+                    failed['new_calls'] = 0
+                    job['new_calls'] = 1
+                elif corruption == 'missing_result':
+                    failed['body']['result'] = None
+                    failed['new_calls'] = 0
+                    job['new_calls'] = 1
+                elif corruption == 'missing_invocation':
+                    result['invocation']['attempts_started'] = 0
+                    result['attempts'] = []
+                    failed['new_calls'] = 0
+                    job['new_calls'] = 1
+                elif corruption == 'claimed_non_invoked_with_usage':
+                    result['invocation']['attempts_started'] = 0
+                    result['attempts'][0]['invocation']['started'] = False
+                    failed['new_calls'] = 0
+                    job['new_calls'] = 1
+                elif corruption == 'inner_model':
+                    result['attempts'][0]['actual_model'] = 'wrong'
+                else:
+                    failed['status'] = 'completed'
+                evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+                with self.assertRaisesRegex(ValueError, 'artifact'):
+                    evaluate.score_run(self.out, gold)
+
+    def test_non_invoked_failure_still_requires_valid_request_identity(self):
+        snapshots, _, failed = self.retry_history(non_invoked=True)
+        failed['body']['result']['request_hash'] = 'wrong'
+        evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+        with self.assertRaisesRegex(ValueError, 'artifact'):
+            evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))
+
+    def test_missing_dispatched_failure_result_retains_unknown_reserved_cost(self):
+        snapshots, _, failed = self.retry_history()
+        failed['body']['result'] = None
+        evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+        lane = evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))['providers']['jev']
+        self.assertEqual(lane['dispatch']['selection'], 6)
+        self.assertIsNone(lane['pipeline']['cost']['amount_usd'])
+        self.assertEqual(lane['pipeline']['cost']['known_subtotal_usd'], '0.000021')
+        self.assertEqual(lane['pipeline']['cost']['missing_usage_attempts'], 1)

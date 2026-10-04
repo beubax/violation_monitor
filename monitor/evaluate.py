@@ -901,18 +901,41 @@ def _validate_scoring_artifacts(snapshot_result, item, manifest):
                 body = attempt['body']
                 if body['replayed'] != (manifest['mode'] == 'recorded'):
                     raise ValueError('replay provenance mismatch')
-                if not body['error']:
-                    result = _checked_result(request, provider, body['result'], body['replayed'], manifest['protocol']['providers'][provider])
-                    if result.get('error') or result.get('protocol_failure'):
-                        raise ValueError('completed attempt contains a failed result')
-                    calls = _invocation_calls(result, provider)
-                    configured = manifest['protocol']['providers'][provider]
-                    if (any(result.get(key) != configured.get(key) for key in ('model', 'reasoning_effort'))
-                            or result.get('actual_model') not in (None, configured['model'])):
-                        raise ValueError('model provenance differs from frozen configuration')
-                    if (result.get('execution_origin') != ('live' if body['replayed'] else manifest['mode'])
-                            or attempt['new_calls'] != (0 if body['replayed'] else calls)):
-                        raise ValueError('invocation accounting mismatch')
+                error = body['error']
+                if (attempt['status'] != ('failed' if error else 'completed') or error is not None and
+                        (not isinstance(error, dict) or not isinstance(error.get('kind'), str)
+                         or not isinstance(error.get('message'), str))):
+                    raise ValueError('attempt error/status mismatch')
+                if body['result'] is None:
+                    # Guards run before dispatch and have no provider result. A lost
+                    # dispatched result retains its reservation and an unknown cost.
+                    if not error or not attempt['new_calls'] and error['kind'] not in {
+                            'configuration', 'live_not_authorized', 'call_cap', 'metered_cost_cap',
+                            'provider_stopped', 'unknown_metered_usage', 'rate_not_verified',
+                            'unknown_reservation', 'recording_mismatch'}:
+                        raise ValueError('missing invocation evidence cannot establish zero cost')
+                    continue
+                configured = manifest['protocol']['providers'][provider]
+                result = _checked_result(request, provider, body['result'], body['replayed'], configured)
+                if not error and (result.get('error') or result.get('protocol_failure')):
+                    raise ValueError('completed attempt contains a failed result')
+                calls = _invocation_calls(result, provider)
+                if (any(result.get(key) != configured.get(key) for key in ('model', 'reasoning_effort'))
+                        or result.get('actual_model') not in (None, configured['model'])
+                        or any(a.get('actual_model') not in (None, configured['model']) for a in result['attempts'])):
+                    raise ValueError('model provenance differs from frozen configuration')
+                if (result.get('execution_origin') != ('live' if body['replayed'] else manifest['mode'])
+                        or attempt['new_calls'] != (0 if body['replayed'] else calls)):
+                    raise ValueError('invocation accounting mismatch')
+                for observed in [result, *result['attempts']]:
+                    if observed is not result and observed['invocation']['started']:
+                        continue
+                    if observed is result and calls:
+                        continue
+                    for usage_key in ('usage', 'raw_usage'):
+                        usage = observed.get(usage_key) or {}
+                        if any(type(value) in (int, float) and value > 0 for key, value in usage.items() if key.endswith('_tokens')):
+                            raise ValueError('non-invoked attempt reports consumed tokens')
             if job['status'] == 'completed':
                 if job['error'] or state['answers'] != job['result']['answers']:
                     raise ValueError('completed answers do not match saved result')

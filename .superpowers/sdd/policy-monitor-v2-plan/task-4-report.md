@@ -59,3 +59,23 @@ GREEN and final verification:
 - `git diff --check`: clean.
 
 No provider calls were made. Earlier v2 artifacts lacking both-stage frozen prompt definitions are now rejected as incomplete evidence, rather than silently scored under current templates. The previously documented unknown CLI cache semantics remain unchanged.
+
+## Fix Round 2
+
+Removed the error-dependent bypass in offline attempt validation. Every available result envelope, including historical failures followed by a successful retry, now undergoes request/packet/stage identity, configured and observed model, invocation provenance, execution origin and new-call accounting checks. Historical attempt status must agree with its error state. A claimed non-invoked attempt cannot carry positive consumed-token usage.
+
+Valid paid failures remain included in total cost after a later success. The regression retains six invocations, five successful stage requests and `$0.000063` attributed Jev cost (five 100-token successful calls plus one 1,000-token failed call). A valid non-invoked failure retains five invocations and `$0.000021`. Missing dispatched results preserve their positive reservation and make total cost unknown while retaining the known subtotal. Missing result evidence can establish zero calls only for recognized pre-dispatch guard failures. Invalid recorded result provenance now fails scoring closed even when the queue already marked that result failed; raw artifacts remain available.
+
+RED evidence:
+
+- `python3 -m unittest tests.test_policy_evaluate.EvaluationTests.test_failed_paid_attempt_is_charged_after_successful_retry tests.test_policy_evaluate.EvaluationTests.test_legitimate_non_invoked_failure_remains_zero_cost_after_retry tests.test_policy_evaluate.EvaluationTests.test_failed_retry_history_cannot_hide_corrupt_identity_or_paid_invocations tests.test_policy_evaluate.EvaluationTests.test_non_invoked_failure_still_requires_valid_request_identity -v`: `Ran 4 tests ... FAILED (failures=11)`. Valid paid and non-invoked histories passed; wrong request/packet/stage/model provenance, inconsistent invocation counts, synchronized zero-call accounting, missing invocation evidence, inconsistent failed status and a wrong hash on a non-invoked failure were incorrectly accepted.
+- Expanded the historical-corruption test with positive usage under claimed zero invocations and a substituted per-attempt observed model; changed the invalid-recording regression to require fail-closed scoring. `python3 -m unittest tests.test_policy_evaluate.EvaluationTests.test_failed_retry_history_cannot_hide_corrupt_identity_or_paid_invocations tests.test_policy_evaluate.EvaluationTests.test_recorded_replay_preserves_original_cost_with_zero_new_calls -q` produced `Ran 2 tests ... FAILED (failures=13)` before implementation.
+
+GREEN evidence:
+
+- `python3 -m unittest tests.test_policy_cost tests.test_policy_evaluate -q`: `Ran 41 tests in 16.623s ... OK`.
+- Full Python suite, run once after implementation: `python3 -m unittest discover -q` → `Ran 237 tests in 40.992s ... OK`.
+- `node tests/test_ui.js`: all 12 checks report `PASS`.
+- `git diff --check`: clean.
+
+No provider calls were made. The existing CLI usage-semantics limitation remains unchanged.
