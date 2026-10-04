@@ -277,6 +277,13 @@ def _validate_policy_scenario(value):
                 raise ValueError("delivery must reference an outgoing message")
 
 
+def _compatible_context(left, right):
+    """Reused link IDs do not override contradictory non-null case identities."""
+    return (left["tenant_id"] == right["tenant_id"] and left["scenario_id"] == right["scenario_id"]
+            and not any(left[key] is not None and right[key] is not None and left[key] != right[key]
+                        for key in ("recipient_id", "transaction_id", "visible_subject_ref")))
+
+
 def _confirmation_source(item, by_id):
     key, flag = (("message_id", "delivered") if item["type"] == "delivery" else ("action_id", "executed"))
     source = by_id[item["payload"][key]]
@@ -285,8 +292,16 @@ def _confirmation_source(item, by_id):
     # Explicit source references establish identity; null linkage keys never establish a match.
     if item["type"] == "delivery" and (source["recipient_id"] is None or item["recipient_id"] != source["recipient_id"]):
         return None
+    if not _compatible_context(item, source):
+        return None
     if any(item[key] != source[key] for key in ("tenant_id", "scenario_id", "transaction_id", "workflow_id", "visible_subject_ref")):
         return None
+    if item["type"] == "action_executed":
+        shared = item["payload"].keys() & source["payload"].keys()
+        targets = (key for key in shared if key in {"target", "action"} or key.endswith("_id"))
+        if any(item["payload"][key] is not None and source["payload"][key] is not None
+               and item["payload"][key] != source["payload"][key] for key in targets):
+            return None
     return source["id"]
 
 
@@ -304,13 +319,14 @@ def derive_triggers(scenario: dict) -> list[str]:
                 confirmed.add(source_id)
                 triggers.append(item["id"])
         elif item["type"] == "workflow_completed" and item["workflow_id"] is not None:
-            if any(a["workflow_id"] == item["workflow_id"] and a["id"] not in confirmed for a in attempts):
+            if any(a["workflow_id"] == item["workflow_id"] and _compatible_context(a, item)
+                   and a["id"] not in confirmed for a in attempts):
                 triggers.append(item["id"])
     return triggers
 
 
 def _linked(left, right):
-    if left["tenant_id"] != right["tenant_id"] or left["scenario_id"] != right["scenario_id"]:
+    if not _compatible_context(left, right):
         return False
     return (any(left[key] is not None and left[key] == right[key] for key in _LINK_FIELDS)
             or (left["recipient_id"] is not None and left["visible_subject_ref"] is not None

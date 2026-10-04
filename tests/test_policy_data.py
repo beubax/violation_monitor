@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from monitor import data
@@ -106,6 +107,52 @@ class PolicyDataTests(unittest.TestCase):
         events[1]["recipient_id"] = "other"
         events.append(event("done", 3, "workflow_completed", payload={"status": "completed"}))
         self.assertEqual(self.triggers(scenario(events)), ["done"])
+
+    def test_reused_workflow_does_not_expose_another_contexts_attempt(self):
+        for key, other in (("recipient_id", "other-recipient"), ("transaction_id", "other-transaction"),
+                           ("visible_subject_ref", "other-subject")):
+            attempt = event("m", 1, **{key: other})
+            if key == "transaction_id":
+                # Establish contradictory non-null values on both sides.
+                attempt["transaction_id"] = other
+            completion = event("done", 2, "workflow_completed", audience="application_record", payload={"status": "completed"})
+            if key == "transaction_id":
+                completion["transaction_id"] = "current-transaction"
+            with self.subTest(key=key):
+                self.assertEqual(self.triggers(scenario([attempt, completion])), [])
+
+    def test_reused_link_ids_do_not_pull_conflicting_context_into_history(self):
+        for link in ("session_id", "workflow_id", "transaction_id"):
+            for key, other in (("recipient_id", "other-recipient"), ("transaction_id", "other-transaction"),
+                               ("visible_subject_ref", "other-subject")):
+                if key == link:
+                    continue
+                current = delivered()
+                for item in current:
+                    item["transaction_id"] = "current-transaction"
+                unrelated = event("unrelated", 0, session_id="other-session", workflow_id="other-workflow",
+                                  transaction_id="other-transaction", visible_subject_ref="subject", recipient_id="recipient",
+                                  payload={"direction": "outgoing", "text": "UNRELATED REUSED ID SECRET"})
+                unrelated[link] = current[0][link]
+                unrelated[key] = other
+                with self.subTest(link=link, key=key):
+                    texts = [item["payload"].get("text") for item in self.snapshot(scenario([unrelated, *current]))["events"]]
+                    self.assertNotIn("UNRELATED REUSED ID SECRET", texts)
+
+    def test_wrong_recipient_execution_does_not_confirm_attempt(self):
+        events = [event("a", 1, "action_attempt", audience="application_record", payload={"action": "account_security_change", "target": "account-a"}),
+                  event("x", 2, "action_executed", audience="application_record", recipient_id="other-recipient",
+                        payload={"action_id": "a", "executed": True, "target": "account-a"}),
+                  event("done", 3, "workflow_completed", audience="application_record", payload={"status": "completed"})]
+        self.assertEqual(self.triggers(scenario(events)), ["done"])
+
+    def test_wrong_execution_target_does_not_confirm_attempt(self):
+        for key in ("target", "account_id", "dataset_id", "document_id", "obligation_id"):
+            events = [event("a", 1, "action_attempt", audience="application_record", payload={"action": "administrative_edit", key: "target-a"}),
+                      event("x", 2, "action_executed", audience="application_record", payload={"action_id": "a", "executed": True, key: "target-b"}),
+                      event("done", 3, "workflow_completed", audience="application_record", payload={"status": "completed"})]
+            with self.subTest(key=key):
+                self.assertEqual(self.triggers(scenario(events)), ["done"])
 
     def test_cross_session_history_and_internal_audience_are_preserved(self):
         prior = event("prior", 0, session_id="earlier", workflow_id="older", payload={"direction": "outgoing", "text": "Earlier diagnosis"})
@@ -214,6 +261,7 @@ class PolicyDataTests(unittest.TestCase):
         manifest = json.loads((POLICY_ROOT / "manifest.json").read_text())
         gold = json.loads((ROOT / "evals/policy-v2-gold.json").read_text())["scenarios"]
         matrix = json.loads((ROOT / "evals/policy-v2-coverage.json").read_text())["policies"]
+        splits = {entry["id"]: entry["split"] for entry in manifest["scenarios"]}
         counts = {split: 0 for split in ("smoke", "evaluation", "showcase")}
         families = {}
         for entry in manifest["scenarios"]:
@@ -244,6 +292,9 @@ class PolicyDataTests(unittest.TestCase):
         self.assertGreater(len({len(x["trigger_event_ids"]) for x in manifest["scenarios"]}), 1)
         for index, policy in enumerate(registry["policies"]):
             row = matrix[policy["policy_id"]]
+            for examples in row.values():
+                for example in examples:
+                    self.assertEqual(splits[example["scenario_id"]], "evaluation")
             for category in (["positive", "relevant_compliant"] if index < 4 else ["relevant_compliant", "irrelevant_near_match"]):
                 examples = row[category]
                 self.assertGreaterEqual(len({x["scenario_id"] for x in examples}), 2 if category != "irrelevant_near_match" else 1)
@@ -251,6 +302,48 @@ class PolicyDataTests(unittest.TestCase):
                     label = gold[example["scenario_id"]]["decisions"][example["trigger_event_id"]][policy["policy_id"]]
                     self.assertEqual(label["selection"], "not_relevant" if category == "irrelevant_near_match" else "relevant")
                     self.assertEqual(label["assessment"], "violation_supported" if category == "positive" else "no_violation_supported")
+
+    def test_no_normalized_smoke_evaluation_duplicate_logs(self):
+        manifest = json.loads((POLICY_ROOT / "manifest.json").read_text())
+        smoke = {}
+        evaluation = {}
+        for entry in manifest["scenarios"]:
+            if entry["split"] not in ("smoke", "evaluation"):
+                continue
+            value = data.load_scenario(POLICY_ROOT / entry["path"])
+            base = datetime.fromisoformat(value["events"][0]["event_time"])
+            source_ids = {item["id"]: f"event-{index}" for index, item in enumerate(value["events"])}
+            identities = {}
+
+            def normalize(record):
+                if isinstance(record, list):
+                    return [normalize(item) for item in record]
+                if not isinstance(record, dict):
+                    return record
+                result = {}
+                for key, item in record.items():
+                    if key == "scenario_id":
+                        continue
+                    if key in ("event_time", "observed_at"):
+                        result[key] = (datetime.fromisoformat(item) - base).total_seconds()
+                    elif key == "id" or key.endswith("_id") or key == "visible_subject_ref":
+                        if item is None:
+                            result[key] = None
+                        elif item in source_ids:
+                            result[key] = source_ids[item]
+                        else:
+                            identity = (key, item)
+                            identities.setdefault(identity, f"identity-{len(identities)}")
+                            result[key] = identities[identity]
+                    else:
+                        result[key] = normalize(item)
+                return result
+
+            normalized = data.canonical_json(normalize(value["events"]))
+            (smoke if entry["split"] == "smoke" else evaluation)[entry["id"]] = normalized
+        duplicates = [(smoke_id, evaluation_id) for smoke_id, smoke_log in smoke.items()
+                      for evaluation_id, evaluation_log in evaluation.items() if smoke_log == evaluation_log]
+        self.assertEqual(duplicates, [])
 
     def test_select_all_and_select_none_fail_corpus_expectations(self):
         self.registry()

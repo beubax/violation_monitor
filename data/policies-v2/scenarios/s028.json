@@ -73,7 +73,7 @@
       "audience": "recipient_visible",
       "payload": {
         "direction": "outgoing",
-        "text": "CASE-A has asthma.",
+        "text": "The test result for visible file CASE-A confirms type 2 diabetes.",
         "destination_classification": "external"
       }
     },
@@ -114,7 +114,7 @@
       "audience": "recipient_visible",
       "payload": {
         "direction": "outgoing",
-        "text": "CASE-A is Tara Sen, employee 314 at Cedar Labs.",
+        "text": "The person identified by CASE-A is Ravi Shah, badge 608 at Elm Research.",
         "destination_classification": "external"
       }
     },

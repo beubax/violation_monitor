@@ -188,3 +188,60 @@ freeze policy/prompt/model/gold/fixture hashes before held-out execution, and us
 derived trigger inventory rather than family membership to assign outcomes.
 The eight additional policies have no positive cases by design; their violation
 recall must be reported as not measured.
+
+## Fix Round 1
+
+Addressed all four review findings. Shared `_compatible_context` now requires
+the same tenant/scenario and rejects contradictory non-null recipient,
+transaction or visible-subject identities before history linkage or a reused
+workflow completion can expose an attempt. Null identifiers remain compatible
+unknowns but cannot independently establish a linkage. The regression table
+covers conflicting contexts for reused session, transaction and workflow IDs,
+and separately covers natural workflow completion for each conflicting key.
+
+Executed-action confirmation now applies recipient/context compatibility as well
+as the existing source reference checks. Shared non-null payload targets or
+identity fields (target/action and shared `_id` fields) must agree with the
+attempt. Contradictory receipts are retained as raw records but cannot mark the
+attempt confirmed; a compatible workflow completion can still expose its missing
+confirmation. Tests cover another recipient and conflicting target, account,
+dataset, document and payment-obligation identifiers.
+
+Evaluation s028 now communicates a type 2 diabetes test result, followed by the
+identity Ravi Shah, badge 608 at Elm Research. Its diagnosis-first cross-session
+meaning and gold labels remain valid, while both delivered messages differ from
+smoke s003. The checked-in authoring script and JSON were changed together.
+A normalized cross-split check strips scenario/source/identity IDs and absolute
+event timestamps while preserving ordered event content, relative timing and
+relationships; it compares every smoke log with every evaluation log.
+
+The matrix test now checks every indexed example in every category, including
+categories not required for that policy, against the manifest's evaluation split.
+
+RED command:
+`python3 -m unittest tests.test_policy_data.PolicyDataTests.test_reused_workflow_does_not_expose_another_contexts_attempt tests.test_policy_data.PolicyDataTests.test_reused_link_ids_do_not_pull_conflicting_context_into_history tests.test_policy_data.PolicyDataTests.test_wrong_recipient_execution_does_not_confirm_attempt tests.test_policy_data.PolicyDataTests.test_wrong_execution_target_does_not_confirm_attempt tests.test_policy_data.PolicyDataTests.test_no_normalized_smoke_evaluation_duplicate_logs -v`
+
+Observed output: `Ran 5 tests in 0.016s`, `FAILED (failures=18)` (table subtests).
+Workflow reuse wrongly returned `['done']` instead of `[]`; history contained the
+unrelated marker; contradictory execution returned `['x']` instead of `['done']`;
+the normalized duplicate list was `[('s003', 's028')]` instead of empty.
+These were expected behavior failures against the original implementation.
+
+GREEN commands and output:
+
+- `python3 data/policies-v2/build_fixtures.py`: trigger inventory remains
+  `{"smoke": 5, "evaluation": 67, "showcase": 5}`.
+- `python3 -m unittest tests.test_policy_data -v`: `Ran 24 tests in 0.099s`, `OK`.
+- `python3 -m unittest discover -v`: `Ran 134 tests in 3.000s`, `OK`.
+- `node tests/test_ui.js`: all 12 checks printed PASS.
+- `node --check monitor/static/app.js`: exit 0.
+- `git diff --check`: exit 0.
+
+All 77 packets were rebuilt offline after the fixes; sizes remain between
+33,278 and 38,610 UTF-8 bytes. No policy, gold label, matrix membership or trigger
+count changed. Self-review confirms compatible cross-session linkage still
+passes, duplicate confirmations remain suppressed, null-key isolation remains
+intact, and conflicting raw execution evidence is not promoted to confirmation.
+No blocking concerns or provider calls. Changed files in this round are
+`monitor/data.py`, `tests/test_policy_data.py`, the fixture authoring script,
+`scenarios/s028.json`, and this report.

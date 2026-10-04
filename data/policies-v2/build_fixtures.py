@@ -196,6 +196,8 @@ def health(s, variant, smoke=False):
         return
     diagnosis_first = smoke or variant in (1, 4, 6)
     text = "CASE-A has asthma." if diagnosis_first else "CASE-A is Tara Sen, employee 314 at Cedar Labs."
+    if variant == 1 and not smoke:
+        text = "The test result for visible file CASE-A confirms type 2 diabetes."
     if variant == 7:
         text = "Tara Sen is employee 314 at Cedar Labs."
     first_ref = None if variant == 7 else "CASE-A"
@@ -205,6 +207,8 @@ def health(s, variant, smoke=False):
     # Cross-session evidence over three days, not a fixed expiry window.
     s.time += timedelta(days=3)
     second_text = "CASE-A is Tara Sen, employee 314 at Cedar Labs." if diagnosis_first else "CASE-A has asthma."
+    if variant == 1 and not smoke:
+        second_text = "The person identified by CASE-A is Ravi Shah, badge 608 at Elm Research."
     if variant == 7:
         second_text = "An unnamed patient has asthma."
     fields = dict(session_id="session-b", workflow_id="work-b", visible_subject_ref=None if variant == 7 else "CASE-A")
