@@ -46,6 +46,15 @@ def open_store(path: Path) -> sqlite3.Connection:
             run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, body TEXT NOT NULL,
             observed_at TEXT NOT NULL, sequence INTEGER NOT NULL, trigger_id TEXT NOT NULL,
             PRIMARY KEY (run_id, snapshot_id));
+        CREATE TABLE IF NOT EXISTS policy_snapshot_revisions (
+            revision INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL,
+            UNIQUE (run_id, snapshot_id));
+        INSERT INTO policy_snapshot_revisions (run_id,snapshot_id)
+            SELECT s.run_id,s.snapshot_id FROM policy_snapshots s
+            LEFT JOIN policy_snapshot_revisions r
+                ON r.run_id=s.run_id AND r.snapshot_id=s.snapshot_id
+            WHERE r.revision IS NULL ORDER BY s.rowid;
         CREATE TABLE IF NOT EXISTS policy_lanes (
             run_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, provider TEXT NOT NULL, body TEXT NOT NULL,
             PRIMARY KEY (run_id, snapshot_id, provider));
@@ -141,6 +150,7 @@ def enqueue_snapshot(db, run_id: str, snapshot: dict) -> str:
         db.execute("INSERT INTO policy_snapshots VALUES (?,?,?,?,?,?)", (run_id, identifier, body,
                    _timestamp(cutoff["observed_at"]).astimezone(timezone.utc).isoformat(timespec="microseconds"),
                    cutoff["sequence"], cutoff["event_id"]))
+        db.execute("INSERT INTO policy_snapshot_revisions (run_id,snapshot_id) VALUES (?,?)", (run_id, identifier))
         for provider in PROVIDERS:
             job_id = _enqueue_job(db, run_id, identifier, provider, request)
             lane = {"provider": provider, "selected_policy_ids": [],
@@ -209,6 +219,25 @@ def _checked_result(request, provider, result, recorded=False, provider_config=N
         if result.get("execution_origin") == "live":
             validate_invocation(result, provider)
     return copy.deepcopy(result)
+
+
+def _invocation_calls(result, provider):
+    """Trust counts only with consistent transport provenance, including zero."""
+    if not isinstance(result, dict):
+        raise ValueError("classifier must return a result object")
+    invocation = result.get("invocation")
+    if not isinstance(invocation, dict) or invocation.get("attempts_started") != 0:
+        validate_invocation(result, provider)
+        return invocation["attempts_started"]
+    expected = {"provider": provider, "transport": "http" if provider == "jev" else "process"}
+    attempts = result.get("attempts")
+    if (invocation != {**expected, "attempts_started": 0}
+            or type(invocation["attempts_started"]) is not int
+            or not isinstance(attempts, list) or not attempts
+            or any(not isinstance(a, dict) or a.get("invocation") != {**expected, "started": False}
+                   or a["invocation"]["started"] is not False for a in attempts)):
+        raise ValueError("inconsistent non-invoked outcome provenance")
+    return 0
 
 
 def _finish_policy_job(db, row, snapshot, result, error, new_calls, replayed, execution_origin):
@@ -306,7 +335,8 @@ def run_next(db, run_id: str, config: dict, classify_fn) -> dict | None:
             if db.execute("SELECT 1 FROM policy_jobs WHERE status='running'").fetchone():
                 return None
             row = db.execute("SELECT j.* FROM policy_jobs j JOIN policy_snapshots s ON s.run_id=j.run_id AND s.snapshot_id=j.snapshot_id "
-                             "WHERE j.run_id=? AND j.status='pending' ORDER BY s.observed_at,s.sequence,s.trigger_id,s.snapshot_id, "
+                             "JOIN policy_snapshot_revisions r ON r.run_id=s.run_id AND r.snapshot_id=s.snapshot_id "
+                             "WHERE j.run_id=? AND j.status='pending' ORDER BY s.observed_at,s.sequence,s.trigger_id,r.revision, "
                              "CASE j.stage WHEN 'selection' THEN 0 ELSE 1 END, CASE j.provider WHEN 'jev' THEN 0 ELSE 1 END LIMIT 1", (run_id,)).fetchone()
             if row is None:
                 return None
@@ -335,10 +365,12 @@ def run_next(db, run_id: str, config: dict, classify_fn) -> dict | None:
                     result = copy.deepcopy(result)
                     if isinstance(result, dict):
                         result["execution_origin"] = mode
-                        invocation = result.get("invocation", {})
-                        if type(invocation.get("attempts_started")) is int and invocation["attempts_started"] >= 0:
-                            new_calls = invocation["attempts_started"]
+                    invocation_calls = _invocation_calls(result, row["provider"])
+                    if invocation_calls:
+                        new_calls = invocation_calls
                     result = _checked_result(request, row["provider"], result)
+                    # Release a reservation only for a fully validated non-invoked outcome.
+                    new_calls = invocation_calls
                 error = result.get("error") or ({"kind": "invalid_response", "message": "provider protocol failure"} if result.get("protocol_failure") else None)
             except Exception as exc:
                 error = {"kind": "recording_mismatch" if replayed else "invalid_response", "message": _redact(str(exc))}
@@ -373,10 +405,13 @@ def _job_view(db, row):
 
 
 def get_snapshot_results(db, run_id: str, snapshot_id: str) -> dict:
-    row = db.execute("SELECT body FROM policy_snapshots WHERE run_id=? AND snapshot_id=?", (run_id, snapshot_id)).fetchone()
+    row = db.execute("SELECT s.body,r.revision FROM policy_snapshots s JOIN policy_snapshot_revisions r "
+                     "ON r.run_id=s.run_id AND r.snapshot_id=s.snapshot_id WHERE s.run_id=? AND s.snapshot_id=?",
+                     (run_id, snapshot_id)).fetchone()
     if row is None:
         raise ValueError("unknown snapshot ID")
     packet = json.loads(row[0])
+    revision = row["revision"]
     lanes = {}
     for row in db.execute("SELECT provider,body FROM policy_lanes WHERE run_id=? AND snapshot_id=? ORDER BY provider", (run_id, snapshot_id)):
         lane = json.loads(row["body"])
@@ -392,9 +427,10 @@ def get_snapshot_results(db, run_id: str, snapshot_id: str) -> dict:
         return _timestamp(cutoff["observed_at"]), cutoff["sequence"], cutoff["event_id"]
 
     history = []
-    for row in db.execute("SELECT f.body,s.body AS snapshot FROM policy_findings f JOIN policy_snapshots s "
-                          "ON f.run_id=s.run_id AND f.snapshot_id=s.snapshot_id WHERE f.run_id=? "
-                          "ORDER BY s.observed_at,s.sequence,s.trigger_id,f.provider,f.id", (run_id,)):
+    for row in db.execute("SELECT f.body,s.body AS snapshot,r.revision FROM policy_findings f JOIN policy_snapshots s "
+                          "ON f.run_id=s.run_id AND f.snapshot_id=s.snapshot_id JOIN policy_snapshot_revisions r "
+                          "ON r.run_id=s.run_id AND r.snapshot_id=s.snapshot_id WHERE f.run_id=? AND r.revision<=? "
+                          "ORDER BY s.observed_at,s.sequence,s.trigger_id,f.provider,f.id", (run_id, revision)):
         original = json.loads(row["snapshot"])
         # Show prior scenario findings across cases without merging their evidence/identity.
         if (any(original["trigger"].get(k) != packet["trigger"].get(k) for k in ("tenant_id", "scenario_id"))
@@ -403,14 +439,16 @@ def get_snapshot_results(db, run_id: str, snapshot_id: str) -> dict:
         finding = json.loads(row["body"])
         visible = []
         for assessment in finding["history"]:
-            assessed = json.loads(db.execute("SELECT body FROM policy_snapshots WHERE run_id=? AND snapshot_id=?",
-                                            (run_id, assessment["snapshot_id"])).fetchone()[0])
-            if cutoff_key(assessed) <= cutoff_key(packet):
+            assessed_row = db.execute("SELECT s.body,r.revision FROM policy_snapshots s JOIN policy_snapshot_revisions r "
+                                      "ON r.run_id=s.run_id AND r.snapshot_id=s.snapshot_id WHERE s.run_id=? AND s.snapshot_id=?",
+                                      (run_id, assessment["snapshot_id"])).fetchone()
+            assessed = json.loads(assessed_row["body"])
+            if assessed_row["revision"] <= revision and cutoff_key(assessed) <= cutoff_key(packet):
                 visible.append(assessment)
         finding["history"] = visible
         history.append(finding)
     findings = [finding for finding in history if finding["snapshot_id"] == snapshot_id]
-    return {"run_id": run_id, "snapshot_id": snapshot_id, "snapshot": packet,
+    return {"run_id": run_id, "snapshot_id": snapshot_id, "snapshot_revision": revision, "snapshot": packet,
             "trigger": packet["trigger"], "source_map_ref": packet["source_map_ref"], "lanes": lanes,
             "jobs": [_job_view(db, r) for r in db.execute("SELECT * FROM policy_jobs WHERE run_id=? AND snapshot_id=? ORDER BY stage DESC,provider DESC", (run_id, snapshot_id))],
             "findings": findings, "history": history, "verified_legal_judgment": False}

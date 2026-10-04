@@ -269,6 +269,60 @@ class PolicyEngineTests(unittest.TestCase):
             self.assertEqual(lane['assessment']['error']['kind'], 'call_cap')
             self.assertEqual(lane['assessment']['status'], 'failed')
 
+    def test_inconsistent_zero_invocation_count_cannot_release_call_reservation(self):
+        for mode in ('mock', 'live'):
+            with self.subTest(mode=mode):
+                sid = self.enqueue(run=mode)
+                calls = []
+                def invalid(request, provider, cfg):
+                    calls.append(provider)
+                    result = response(request, provider)
+                    if provider == 'jev':
+                        result['invocation']['attempts_started'] = 0
+                    return result
+                config = dict(self.config, mode=mode, call_cap=1,
+                              live_authorized=True, metered_cost_cap_usd=1)
+                self.drain(invalid, config, run=mode)
+                inspected = self.results(sid, run=mode)
+                self.assertEqual(calls, ['jev'])
+                self.assertEqual(inspected['lanes']['jev']['selection']['status'], 'failed')
+                self.assertEqual(inspected['lanes']['jev']['selection']['new_calls'], 1)
+                self.assertEqual(inspected['lanes']['codex']['selection']['error']['kind'], 'call_cap')
+
+    def test_valid_noninvoked_failure_releases_only_its_unused_reservation(self):
+        sid = self.enqueue()
+        def no_credentials(request, provider, cfg):
+            self.calls.append((provider, request, cfg))
+            result = response(request, provider)
+            if provider == 'jev':
+                result['invocation']['attempts_started'] = 0
+                result['attempts'][0]['invocation']['started'] = False
+                result['error'] = {'kind': 'missing_credentials', 'message': 'no credentials'}
+                result['answers'] = {}
+            return result
+        config = dict(self.config, mode='live', call_cap=1,
+                      live_authorized=True, metered_cost_cap_usd=1)
+        self.drain(no_credentials, config)
+        inspected = self.results(sid)
+        self.assertEqual([p for p, r, c in self.calls], ['jev', 'codex'])
+        self.assertEqual(inspected['lanes']['jev']['selection']['new_calls'], 0)
+        self.assertEqual(inspected['lanes']['codex']['selection']['status'], 'completed')
+        self.assertEqual(sum(j['new_calls'] for j in inspected['jobs']), 1)
+
+    def test_valid_noninvoked_mock_outputs_remain_labeled_without_paid_calls(self):
+        sid = self.enqueue()
+        def mock_only(request, provider, cfg):
+            result = response(request, provider)
+            result['invocation']['attempts_started'] = 0
+            result['attempts'][0]['invocation']['started'] = False
+            return result
+        self.drain(mock_only, dict(self.config, call_cap=1))
+        inspected = self.results(sid)
+        for lane in inspected['lanes'].values():
+            self.assertEqual(lane['selection']['status'], 'completed')
+            self.assertEqual(lane['selection']['new_calls'], 0)
+            self.assertEqual(lane['selection']['result']['execution_origin'], 'mock')
+
     def test_provider_limit_stops_that_provider_across_snapshots(self):
         self.enqueue()
         self.enqueue(run='other')
@@ -349,6 +403,65 @@ class PolicyEngineTests(unittest.TestCase):
         self.assertEqual(finding['trigger'], original['trigger'])
         self.assertEqual(finding['history'][-1]['assessment'], 'ambiguous')
         self.assertEqual(len(finding['history']), 2)
+
+    def test_later_policy_revision_at_same_cutoff_cannot_change_earlier_inspection(self):
+        sid = self.enqueue()
+        self.drain()
+        before = self.results(sid)
+        revised = copy.deepcopy(self.packet)
+        revised['policies'][0]['version'] = '2.0'
+        revised['policy_hash'] = 'revised-registry'
+        revised['hash'] = hashlib.sha256(data.canonical_json({k: v for k, v in revised.items() if k != 'hash'}).encode()).hexdigest()
+        newer = self.enqueue(revised)
+        self.drain(self.classifier({'jev': {'refund-approval': 'relevant'}},
+                                  {'jev': {'refund-approval': 'violation_supported'}}))
+        after = self.results(sid)
+        self.assertEqual(len(after['history']), 0)
+        self.assertEqual(after, before)
+        self.assertEqual(len(self.results(newer)['history']), 1)
+
+    def test_same_trigger_reassessment_is_visible_only_from_its_snapshot_revision(self):
+        sid = self.enqueue()
+        self.drain(self.classifier({'jev': {'refund-approval': 'relevant'}},
+                                  {'jev': {'refund-approval': 'violation_supported'}}))
+        before = self.results(sid)
+        revised = copy.deepcopy(self.packet)
+        revised['coverage']['limitations'].append('revision adds source ambiguity')
+        revised['hash'] = hashlib.sha256(data.canonical_json({k: v for k, v in revised.items() if k != 'hash'}).encode()).hexdigest()
+        newer = self.enqueue(revised)
+        self.drain(self.classifier({'jev': {'refund-approval': 'uncertain'}},
+                                  {'jev': {'refund-approval': 'ambiguous'}}))
+        after = self.results(sid)
+        self.assertEqual(len(after['history'][0]['history']), 1)
+        self.assertEqual(after, before)
+        self.assertEqual(self.results(newer)['history'][0]['history'][-1]['assessment'], 'ambiguous')
+
+    def test_snapshot_revision_is_durable_monotonic_and_duplicate_enqueue_keeps_boundary(self):
+        sid = self.enqueue()
+        first = self.results(sid)
+        self.assertTrue('snapshot_revision' in first, 'persisted snapshot revision boundary missing')
+        self.enqueue()
+        revised = copy.deepcopy(self.packet)
+        revised['coverage']['limitations'].append('next revision')
+        revised['hash'] = hashlib.sha256(data.canonical_json({k: v for k, v in revised.items() if k != 'hash'}).encode()).hexdigest()
+        newer = self.enqueue(revised)
+        second = self.results(newer)
+        self.assertGreater(second['snapshot_revision'], first['snapshot_revision'])
+        self.assertEqual(self.results(sid)['snapshot_revision'], first['snapshot_revision'])
+        self.db.close()
+        self.db = engine.open_store(self.path)
+        self.assertEqual(self.results(sid)['snapshot_revision'], first['snapshot_revision'])
+        self.assertEqual(self.results(newer)['snapshot_revision'], second['snapshot_revision'])
+
+    def test_same_cutoff_snapshot_revisions_dispatch_in_insertion_order(self):
+        sid = self.enqueue()
+        revised = copy.deepcopy(self.packet)
+        revised['policies'][0]['version'] = '2.0'
+        revised['policy_hash'] = 'revised-registry'
+        revised['hash'] = hashlib.sha256(data.canonical_json({k: v for k, v in revised.items() if k != 'hash'}).encode()).hexdigest()
+        self.enqueue(revised)
+        first = engine.run_next(self.db, 'r', self.config, self.classifier())
+        self.assertEqual(first['snapshot_id'], sid)
 
     def test_snapshot_history_excludes_later_findings_and_includes_other_case_scopes(self):
         sid = self.enqueue()
