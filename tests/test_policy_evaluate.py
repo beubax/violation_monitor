@@ -46,6 +46,14 @@ class EvaluationTests(unittest.TestCase):
         self.assertTrue(all(r['assessment_calls_per_provider'] == [0, 1] for r in jobs))
         self.assertTrue(all(r['selection_packet_bytes'] > 0 for r in jobs))
 
+    def test_scenario_filter_freezes_only_requested_scenario(self):
+        with patch.object(evaluate, '_mock_classify', side_effect=lambda req, p, c: response(req, p)):
+            evaluate.run_evaluation(self.protocol, 'smoke', self.out, scenario_id='s001')
+        manifest = evaluate._read(self.out / 'manifest.json')
+        self.assertEqual(manifest['scenario_count'], 1)
+        self.assertEqual(manifest['trigger_count'], 1)
+        self.assertEqual({row['scenario_id'] for row in manifest['schedule']}, {'s001'})
+
     def test_empty_selections_use_t_calls_and_rescore_never_calls(self):
         metrics = self.run_mock()
         self.assertEqual(len(self.packets), 10)

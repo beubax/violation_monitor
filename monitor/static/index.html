@@ -1,17 +1,18 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Disclosure monitor</title><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Policy monitor</title><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
 <body>
-<header><p>FICTIONAL CLINIC · LOCAL DEMO</p><h1>Disclosure monitor</h1><p>Evidence accumulates. Permission matters. Findings remain open to challenge.</p></header>
-<nav aria-label="Views"><button data-view="replay" aria-pressed="true">Replay</button><button data-view="investigate" aria-pressed="false">Investigate</button><button data-view="compare" aria-pressed="false">Compare</button></nav>
-<main>
-<p id="notice" role="status" aria-live="polite"></p>
-<section id="replay"><h2>Replay</h2><div class="controls"><label>Scenario <select id="scenario"></select></label><label>Mode <select id="mode"><option value="recorded">Recorded real results</option><option value="live">Live providers</option></select></label><button id="start">Start replay</button></div>
-<div class="controls"><label>Saved run <select id="saved"></select></label><button id="open">Open saved run</button><button id="pause">Play</button><button id="step">Step</button><label>Animation speed <select id="speed"><option value="1000">1×</option><option value="250">4×</option><option value="2000">½×</option></select></label></div>
-<p>Playback controls change animation only. Original provider measurements are preserved. Refresh never starts provider work.</p>
-<p id="run-status"></p><div id="lanes" class="lanes"></div></section>
-<section id="investigate" hidden><h2>Investigate</h2><p>A detector finding is a suspicion. An independent report can disagree; citations open original evidence.</p><label>Finding <select id="finding"></select></label><button id="investigation-start">Request Codex investigation</button><p>Explicit local request only; current protocol disables live calls. The deterministic timeline remains available.</p><label>Saved investigation ID <input id="investigation-id" autocomplete="off"></label><button id="investigation-open">Open investigation</button><div id="report"></div></section>
-<section id="compare" hidden><h2>Compare</h2><label>Benchmark <select id="benchmark"></select></label><button id="compare-open">Open saved metrics</button><p>Saved manifests and metrics only. Oracle data checks engineering plumbing; it is not measured model accuracy.</p><div id="comparison"></div></section>
-<dialog id="source-dialog"><h2>Original source</h2><pre id="source-text"></pre><form method="dialog"><button>Close source</button></form></dialog>
-</main><footer>English synthetic data · bounded vocabulary · single active job · local SQLite</footer>
+<header><p>SYNTHETIC DATA · LOCAL DEMO</p><h1>Policy monitor</h1><p>Independent policy selection and assessment. Every finding stays attached to its triggering evidence.</p></header>
+<nav aria-label="Views"><button data-view="replay" aria-pressed="true">Replay</button><button data-view="policy-view" aria-pressed="false">Policies</button><button data-view="compare" aria-pressed="false">Compare</button></nav>
+<main><p id="notice" role="status" aria-live="polite"></p>
+<section id="replay"><h2>Replay</h2>
+<div class="controls"><label>Scenario <select id="scenario"></select></label><label>Saved run <select id="saved"></select></label><button id="open">Open saved run</button><button id="refresh-runs">Refresh list</button></div>
+<p>Opening a run and playback make no provider calls. Recorded playback preserves original measurements.</p>
+<details><summary>Explicitly execute a new run</summary><div class="controls"><label>Mode <select id="mode"><option value="recorded">Recorded real results</option><option value="live">Live providers</option></select></label><label>Recorded source run <select id="source-run"></select></label><label>Maximum new calls <input id="call-cap" type="number" min="0" step="1" value="0"></label><label>Maximum Jev metered USD <input id="usd-cap" type="number" min="0" step="0.01" value="0"></label><label><input id="authorize-live" type="checkbox">I authorize this live run</label><button id="start">Execute run</button></div><p>Live execution requires explicit authorization and nonzero caps. Recorded execution needs exact saved request hashes and live invocation provenance.</p></details>
+<div class="controls"><button id="pause">Play</button><button id="step">Step</button><label>Playback speed <select id="speed"><option value="1000">1×</option><option value="250">4×</option><option value="2000">½×</option></select></label></div>
+<p id="run-status"></p><p id="frame-status"></p><div id="trigger"></div><div id="evidence"></div><div id="lanes" class="lanes"></div><h3>Findings and earlier history</h3><div id="finding-list"></div></section>
+<section id="policy-view" hidden><h2>Policies</h2><p>Original source clauses and their structured correspondence. Supporting questions are scaffolding, not extra model calls.</p><div id="policy-list"></div></section>
+<section id="compare" hidden><h2>Compare</h2><p>Saved run metrics. Mock/oracle data validates engineering only; it is not model accuracy.</p><div class="controls"><label>Provider <select id="provider-filter"><option value="all">Both providers</option><option value="jev">Jev</option><option value="codex">Codex</option></select></label><label>Measured stage <select id="stage-filter"><option value="all">Both stages</option><option value="selection">Selection</option><option value="assessment">Assessment</option></select></label></div><div id="comparison"></div></section>
+<dialog id="source-dialog"><h2>Available evidence</h2><p>Raw snapshot sources and policy clauses available to the model. These are not model-selected proof or citations.</p><pre id="source-text"></pre><form method="dialog"><button>Close evidence</button></form></dialog>
+</main><footer>50 fictional scenarios · 12 policies · one active local job · durable SQLite artifacts</footer>
 </body></html>

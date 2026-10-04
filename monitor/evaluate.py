@@ -700,10 +700,14 @@ def _mock_classify(request, provider, config):
             'attempts': [{'invocation': dict(invocation, started=False)}], 'timing': {}}
 
 
-def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
+def run_evaluation(protocol: dict, split: str, run_dir: Path, scenario_id: str | None = None, recordings=None) -> Path:
     if protocol.get('version') != 'policy-protocol-v2':
         return _legacy_run_evaluation(protocol, split, run_dir)
     schedule = build_schedule(split, _read(POLICY_ROOT / 'manifest.json'), protocol)
+    if scenario_id is not None:
+        schedule = [row for row in schedule if row['scenario_id'] == scenario_id]
+        if not schedule:
+            raise ValueError('unknown scenario in requested split')
     if run_dir.exists():
         raise ValueError('run directory already exists; use a new path')
     policies = load_policies(POLICY_ROOT)
@@ -731,6 +735,8 @@ def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
     _write(run_dir / 'gold.json', gold)  # Offline scoring artifact only; never passed into runtime.
     config = dict(protocol.get('execution', {}), providers={p: dict(c, timeout_seconds=180, harness_retries=0, output_dir=str(run_dir / 'raw')) for p, c in protocol['providers'].items()},
                   rate_cards=cards, rate_verification=protocol.get('rate_verification', {}), dispatch_guard=_budget_guard)
+    if recordings is not None:
+        config['recordings'] = recordings
     snapshots, mappings = [], []
     db = open_store(run_dir / 'run.sqlite3')
     try:
