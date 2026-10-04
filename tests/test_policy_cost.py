@@ -83,3 +83,24 @@ class CostTests(unittest.TestCase):
         result = self.cost.summarize_cost([cost, cost], 1)
         self.assertEqual(result['cost_per_attempted_request_usd'], '0.0876')
         self.assertEqual(result['attempt_count'], 2)
+
+    def test_incomplete_context_rate_metadata_never_uses_short_context_price(self):
+        for key in ('context_threshold', 'input_multiplier', 'output_multiplier'):
+            with self.subTest(missing=key):
+                card = dict(self.card)
+                del card[key]
+                value = self.cost.estimate_attempt_cost('codex', dict(self.usage(), input_tokens=300000), card)
+                self.assertIsNone(value['amount_usd'])
+                self.assertIn(key, value['missing_fields'])
+        for invalid in (None, True, -1, 272000.0, '272000'):
+            with self.subTest(threshold=invalid):
+                value = self.cost.estimate_attempt_cost('codex', self.usage(), dict(self.card, context_threshold=invalid))
+                self.assertIsNone(value['amount_usd'])
+                self.assertIn('context_threshold', value['missing_fields'])
+
+    def test_missing_output_preserves_disjoint_input_subtotal(self):
+        usage = {'ordinary_input_tokens': 7000, 'cached_input_tokens': 2000, 'cache_write_input_tokens': 1000}
+        value = self.cost.estimate_attempt_cost('codex', usage, self.card)
+        self.assertIsNone(value['amount_usd'])
+        self.assertEqual(value['known_subtotal_usd'], '0.0338')
+        self.assertIn('output_tokens', value['missing_fields'])

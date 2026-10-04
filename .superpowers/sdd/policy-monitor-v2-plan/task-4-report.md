@@ -34,3 +34,28 @@ Installed CLI verified with `codex --version`: `codex-cli 0.156.1` (no model cal
 No paid provider calls, live pilot, credential access, model availability invocation, or held-out benchmark was performed. Live execution still requires explicit authorization/caps and current dated rate verification. v1 compatibility cleanup is reserved for Task 6.
 
 Search summary: official pages above opened via web retrieval; Jev web retrieval initially failed, then `webcmd --version` and `webcmd web fetch --url https://docs.typesafe.ai/models.md` succeeded. No browser session was used. Remaining evidence gap is the exact CLI usage-category semantics, deliberately represented as unknown.
+
+## Fix Round 1
+
+Addressed all five review findings:
+
+1. Rate cards require explicit valid context thresholds and positive finite context multipliers. Missing/invalid metadata produces a null exact estimate with the offending field names; an absent threshold can no longer silently select short-context prices.
+2. Offline scoring validates both provider lanes, exactly one selection job and each required dependent assessment job, immutable snapshot/request identities, frozen question definitions, lane/job/result correspondence, attempt inventory, invocation counts, model provenance and accounting totals. Missing, duplicate or inconsistent artifacts fail closed with an `invalid artifact` error. Successful empty selections remain valid; failed calls retain their explicit failed states.
+3. Per-1,000-snapshot cost projections include only completed pipelines or successful empty selections. Assessment failures and blocked/undispatched assessments are excluded and counted separately from selection failures.
+4. Before queue execution, manifests freeze all 12 question definitions for both selection and assessment, using the actual request builder. The prompt hash covers both stages independently of observed selected sets. Rescoring uses these frozen definitions, rather than current prompt-building code.
+5. Valid disjoint input categories retain their computable input subtotal when output usage is missing. The regression vector retains `$0.0338` while the exact total is null with `output_tokens` listed as missing.
+
+RED evidence:
+
+- `python3 -m unittest tests.test_policy_cost tests.test_policy_evaluate -q`: `Ran 36 tests ... FAILED (failures=21, errors=1)` before fixes. Subtests reproduced silently short-priced missing thresholds, unreported multiplier field names, invalid threshold handling (including a string comparison error), erased input subtotals, accepted missing/corrupt jobs, failed assessments entering projections, and unchanged hashes after assessment-only prompt changes.
+- `python3 -m unittest tests.test_policy_evaluate.EvaluationTests.test_rescore_rejects_missing_required_jobs_and_inconsistent_provenance -v`: additional synchronized-corruption regressions failed for a substituted model (`failures=1`), then for a failed result marked completed and inconsistent attempt status (`failures=2`). All copies of invocation/model/accounting data were changed together where appropriate so these tests exercise provenance validation, not merely duplicate-copy comparison.
+
+GREEN and final verification:
+
+- `python3 -m unittest tests.test_policy_cost tests.test_policy_evaluate -v`, and final focused `-q`: `Ran 36 tests ... OK`.
+- Full Python suite, run once after final implementation: `python3 -m unittest discover -q` → `Ran 232 tests in 6.606s ... OK`.
+- Full JavaScript suite: `node tests/test_ui.js` → all 12 checks report `PASS`.
+- Mock smoke/rescore script with `models.classify` forbidden → `{"status":"ok","scenarios":4,"snapshots":5,"provider_calls":0,"gold_free_requests":true,"offline_rescore_identical":true,"assessment_definitions_frozen":12}`.
+- `git diff --check`: clean.
+
+No provider calls were made. Earlier v2 artifacts lacking both-stage frozen prompt definitions are now rejected as incomplete evidence, rather than silently scored under current templates. The previously documented unknown CLI cache semantics remain unchanged.

@@ -54,12 +54,20 @@ def estimate_attempt_cost(provider: str, usage: dict | None, rate_card: dict) ->
             or rate_card.get('service_tier') != 'Standard'):
         missing.append('unknown_model_or_rate_card')
         return finish()
-    try:
-        rates = {k: Decimal(str(rate_card[k])) for k in ('input', 'cached', 'cache_write', 'output', 'input_multiplier', 'output_multiplier')}
-        if any(not n.is_finite() or n < 0 for n in rates.values()):
-            raise ValueError('invalid rates')
-    except (KeyError, ValueError, InvalidOperation):
-        missing.append('unknown_rates')
+    threshold = rate_card.get('context_threshold')
+    if ('context_threshold' not in rate_card or
+            not (provider == 'jev' and threshold is None or type(threshold) is int and threshold > 0)):
+        missing.append('context_threshold')
+    rates = {}
+    for key in ('input', 'cached', 'cache_write', 'output', 'input_multiplier', 'output_multiplier'):
+        try:
+            value = Decimal(str(rate_card[key]))
+            if not value.is_finite() or value < 0 or key.endswith('_multiplier') and value == 0:
+                raise ValueError('invalid rate metadata')
+            rates[key] = value
+        except (KeyError, ValueError, InvalidOperation):
+            missing.append(key)
+    if missing:
         return finish()
     if not isinstance(usage, dict):
         missing.append('usage')
@@ -92,14 +100,13 @@ def estimate_attempt_cost(provider: str, usage: dict | None, rate_card: dict) ->
         return finish()
     i, o = usage.get('input_tokens'), usage.get('output_tokens')
     tier_known = type(i) is int and i >= 0
-    threshold = rate_card.get('context_threshold')
     long = tier_known and threshold is not None and i > threshold
     im, om = (rates['input_multiplier'], rates['output_multiplier']) if long else (Decimal(1), Decimal(1))
     if type(o) is int and o >= 0 and (tier_known or threshold is None):
         subtotal += o * rates['output'] * om / 1000000
     if provider == 'jev' and tier_known:
         subtotal += i * rates['input'] / 1000000
-    elif not missing:
+    elif not set(missing) & {'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'input_semantics'}:
         c, w = usage['cached_input_tokens'], usage['cache_write_input_tokens']
         if c + w > i:
             missing.append('inconsistent_input_categories')

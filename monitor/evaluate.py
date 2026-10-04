@@ -579,7 +579,7 @@ def _legacy_main(argv=None):
 
 from decimal import Decimal
 from .data import build_snapshot, derive_triggers, load_policies, source_map
-from .engine import enqueue_snapshot, get_snapshot_results, run_next
+from .engine import enqueue_snapshot, get_snapshot_results, run_next, _checked_result, _invocation_calls
 from .policy_cost import RATE_CARDS, estimate_attempt_cost, normalize_usage, summarize_cost, usd
 
 POLICY_ROOT = ROOT / 'data/policies-v2'
@@ -708,13 +708,22 @@ def run_evaluation(protocol: dict, split: str, run_dir: Path) -> Path:
     policies = load_policies(POLICY_ROOT)
     gold = _read(ROOT / 'evals/policy-v2-gold.json')
     cards = protocol.get('rate_cards', RATE_CARDS)
+    if not schedule:
+        raise ValueError('cannot freeze prompts without a fixture snapshot')
+    first = schedule[0]
+    prompt_snapshot = build_snapshot(load_scenario(POLICY_ROOT / first['fixture_path']), first['trigger_event_id'], policies)
+    policy_ids = [p['policy_id'] for p in policies['policies']]
+    # Freeze every question for both stages before selection outcomes exist.
+    prompt_definitions = {stage: models.build_request(stage, prompt_snapshot,
+                          policy_ids if stage == 'assessment' else None)['questions']
+                          for stage in ('selection', 'assessment')}
     manifest = {'schema_version': 'policy-run-v2', 'run_id': run_dir.name, 'split': split,
                 'mode': protocol.get('execution', {}).get('mode', 'live'), 'protocol': protocol,
                 'scenario_count': len({r['scenario_id'] for r in schedule}), 'trigger_count': len(schedule),
                 'schedule': schedule, 'rate_cards': cards,
-                'policy_ids': [p['policy_id'] for p in policies['policies']],
+                'policy_ids': policy_ids, 'prompt_definitions': prompt_definitions,
                 'hashes': {'fixtures': _hash([{k: r[k] for k in ('scenario_id', 'trigger_event_id', 'fixture_hash', 'snapshot_id')} for r in schedule]),
-                           'policies': policies['hash'], 'prompts': _hash({'instructions': models.DECISION_INSTRUCTIONS, 'requests': [r['selection_request_hash'] for r in schedule]}),
+                           'policies': policies['hash'], 'prompts': _hash(prompt_definitions),
                            'models': _hash(protocol['providers']), 'gold': _hash(gold), 'protocol': _hash(protocol)}}
     run_dir.mkdir(parents=True)
     _write(run_dir / 'manifest.json', manifest)
@@ -833,6 +842,86 @@ def _policy_cost_summary(attempts, successful, provider, card):
             'rate_card': card}
 
 
+def _validate_scoring_artifacts(snapshot_result, item, manifest):
+    """Check saved queue evidence without running the queue or rebuilding prompts."""
+    snapshot = snapshot_result['snapshot']
+    sid, run_id = item['snapshot_id'], manifest['run_id']
+    if (snapshot_result['run_id'] != run_id or snapshot['hash'] != sid
+            or _hash({k: v for k, v in snapshot.items() if k != 'hash'}) != sid
+            or snapshot['policy_hash'] != manifest['hashes']['policies']
+            or [p['policy_id'] for p in snapshot['policies']] != manifest['policy_ids']):
+        raise ValueError('snapshot identity mismatch')
+    if set(snapshot_result['lanes']) != {'jev', 'codex'}:
+        raise ValueError('both provider lanes are required')
+    jobs = snapshot_result['jobs']
+    by_stage = {(j['provider'], j['stage']): j for j in jobs}
+    if len(by_stage) != len(jobs):
+        raise ValueError('duplicate stage job')
+    expected_keys = set()
+    for provider, lane in snapshot_result['lanes'].items():
+        selection, assessment = lane['selection'], lane['assessment']
+        selected = [pid for pid in manifest['policy_ids'] if selection['answers'].get(pid) in ('relevant', 'uncertain')]
+        if lane['provider'] != provider or lane['selected_policy_ids'] != selected:
+            raise ValueError('selected policy provenance mismatch')
+        stages = ['selection'] + (['assessment'] if selected else [])
+        if not selected:
+            skipped = 'not_run_empty_selection' if selection['status'] == 'completed' else 'blocked_by_selection_failure'
+            if assessment['status'] != skipped or assessment['answers'] or assessment['result'] or assessment['job_id']:
+                raise ValueError('invalid dependent assessment skip')
+        for stage in stages:
+            expected_keys.add((provider, stage))
+            job, state = by_stage[(provider, stage)], lane[stage]
+            if (job['id'] != _hash([run_id, sid, provider, stage]) or job['run_id'] != run_id
+                    or job['snapshot_id'] != sid or state['job_id'] != job['id']
+                    or job['status'] not in ('completed', 'failed')
+                    or any(state[key] != job[key] for key in ('status', 'result', 'error', 'request_hash', 'replayed'))):
+                raise ValueError('job/lane correspondence mismatch')
+            request = job['request']
+            models._validate_request(request)
+            ids = manifest['policy_ids'] if stage == 'selection' else selected
+            packet = {key: snapshot[key] for key in ('schema_version', 'cutoff', 'trigger', 'policy_hash', 'events', 'coverage', 'source_map_ref')}
+            packet['policies'] = [p for p in snapshot['policies'] if p['policy_id'] in ids]
+            packet['hash'] = _hash(packet)
+            questions = [q for q in manifest['prompt_definitions'][stage] if q['id'] in ids]
+            if (request['stage'] != stage or request['packet'] != packet or request['questions'] != questions
+                    or request['request_hash'] != job['request_hash']
+                    or stage == 'selection' and job['request_hash'] != item['selection_request_hash']):
+                raise ValueError('request does not match frozen evidence and prompts')
+            attempts = job['attempts']
+            if not attempts or [a['number'] for a in attempts] != list(range(1, len(attempts)+1)):
+                raise ValueError('missing or inconsistent attempts')
+            if (job['new_calls'] != sum(a['new_calls'] for a in attempts)
+                    or state['new_calls'] != attempts[-1]['new_calls']
+                    or attempts[-1]['status'] != job['status']
+                    or any(attempts[-1]['body'][key] != job[key] for key in ('result', 'error', 'replayed'))):
+                raise ValueError('attempt/job accounting mismatch')
+            for attempt in attempts:
+                if attempt['job_id'] != job['id'] or type(attempt['new_calls']) is not int or attempt['new_calls'] < 0:
+                    raise ValueError('invalid attempt provenance')
+                body = attempt['body']
+                if body['replayed'] != (manifest['mode'] == 'recorded'):
+                    raise ValueError('replay provenance mismatch')
+                if not body['error']:
+                    result = _checked_result(request, provider, body['result'], body['replayed'], manifest['protocol']['providers'][provider])
+                    if result.get('error') or result.get('protocol_failure'):
+                        raise ValueError('completed attempt contains a failed result')
+                    calls = _invocation_calls(result, provider)
+                    configured = manifest['protocol']['providers'][provider]
+                    if (any(result.get(key) != configured.get(key) for key in ('model', 'reasoning_effort'))
+                            or result.get('actual_model') not in (None, configured['model'])):
+                        raise ValueError('model provenance differs from frozen configuration')
+                    if (result.get('execution_origin') != ('live' if body['replayed'] else manifest['mode'])
+                            or attempt['new_calls'] != (0 if body['replayed'] else calls)):
+                        raise ValueError('invocation accounting mismatch')
+            if job['status'] == 'completed':
+                if job['error'] or state['answers'] != job['result']['answers']:
+                    raise ValueError('completed answers do not match saved result')
+            elif not job['error'] or state['answers']:
+                raise ValueError('failed stage contains successful answers')
+    if set(by_stage) != expected_keys:
+        raise ValueError('unexpected stage job inventory')
+
+
 def score_run(run_dir: Path, gold: dict) -> dict:
     """Offline scoring of frozen artifacts. No provider/queue entry points."""
     manifest = _read(run_dir / 'manifest.json')
@@ -840,6 +929,8 @@ def score_run(run_dir: Path, gold: dict) -> dict:
         raise ValueError('unsupported run format')
     if _hash(gold) != manifest['hashes']['gold']:
         raise ValueError('gold hash mismatch; do not silently rescore against changed gold')
+    if _hash(manifest.get('prompt_definitions')) != manifest['hashes']['prompts']:
+        raise ValueError('invalid artifact: missing or changed frozen prompt definitions')
     snapshots = _read_jsonl(run_dir / 'snapshots.jsonl')
     inventory = {r['snapshot_id']: r for r in manifest['schedule']}
     if len(snapshots) != len(inventory) or {r['snapshot_id'] for r in snapshots} != set(inventory):
@@ -848,6 +939,10 @@ def score_run(run_dir: Path, gold: dict) -> dict:
     for snapshot_result in snapshots:
         sid = snapshot_result['snapshot_id']
         item = inventory[sid]
+        try:
+            _validate_scoring_artifacts(snapshot_result, item, manifest)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f'invalid artifact for snapshot {sid}: {exc}') from exc
         expected = gold['scenarios'][item['scenario_id']]['decisions'][item['trigger_event_id']]
         for provider, lane in snapshot_result['lanes'].items():
             for pid in manifest['policy_ids']:
@@ -922,7 +1017,7 @@ def score_run(run_dir: Path, gold: dict) -> dict:
                 'pipeline_failed': any(j['status'] != 'completed' for j in snapshot_jobs),
                 'cost': _policy_cost_summary(costs, sum(j['status'] == 'completed' for j in snapshot_jobs), provider, card),
                 'latency': _latencies(durations)})
-        complete = [s for s in snapshot_totals if not s['selection_failed']]
+        complete = [s for s in snapshot_totals if not s['pipeline_failed']]
         complete_amounts = [s['cost']['amount_usd'] for s in complete]
         projection = usd(sum((Decimal(v) for v in complete_amounts), Decimal(0))*1000/len(complete)) if complete and all(v is not None for v in complete_amounts) else None
         observed = [s for s in snapshot_totals if s['latency']['sample_count']]
@@ -935,7 +1030,8 @@ def score_run(run_dir: Path, gold: dict) -> dict:
                                 'basis': 'extrapolation from complete observed pipeline sample, not additional spend',
                                 'cost_basis': 'estimated_api_spend' if provider == 'jev' else 'api_equivalent_estimate',
                                 'amount_usd': projection, 'sample_count': len(complete),
-                                'selection_failure_count': len(snapshot_totals)-len(complete)}}
+                                'selection_failure_count': sum(s['selection_failed'] for s in snapshot_totals),
+                                'assessment_failure_count': sum(s['pipeline_failed'] and not s['selection_failed'] for s in snapshot_totals)}}
         metrics['providers'][provider] = lane
     baseline_rows = rows['jev']
     metrics['baselines'] = {}

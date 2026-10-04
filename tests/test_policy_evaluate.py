@@ -271,3 +271,89 @@ class EvaluationTests(unittest.TestCase):
         schedule = evaluate._read(self.out / 'manifest.json')['schedule']
         dispatched = [req['request_hash'] for req in self.packets][::2]
         self.assertEqual(dispatched, [r['selection_request_hash'] for r in schedule])
+
+    def test_rescore_rejects_missing_required_jobs_and_inconsistent_provenance(self):
+        choose = lambda req, p: {q['id']: 'relevant' for q in req['questions']} if req['stage'] == 'selection' else {}
+        self.run_mock(choose)
+        original = evaluate._read_jsonl(self.out / 'snapshots.jsonl')
+        gold = evaluate._read(self.out / 'gold.json')
+        for corruption in ('all_jobs', 'selection_job', 'assessment_job', 'duplicate_job', 'request_hash',
+                           'lane_answers', 'attempts', 'invocation', 'attempt_result', 'new_calls', 'selected_set', 'model',
+                           'failed_result', 'attempt_status'):
+            with self.subTest(corruption=corruption):
+                snapshots = copy.deepcopy(original)
+                snapshot = snapshots[0]
+                job = next(j for j in snapshot['jobs'] if j['provider'] == 'jev' and j['stage'] == 'selection')
+                if corruption == 'all_jobs':
+                    snapshot['jobs'] = []
+                elif corruption in ('selection_job', 'assessment_job'):
+                    snapshot['jobs'] = [j for j in snapshot['jobs'] if not (j['provider'] == 'jev' and j['stage'] == corruption.split('_')[0])]
+                elif corruption == 'duplicate_job':
+                    snapshot['jobs'].append(copy.deepcopy(job))
+                elif corruption == 'request_hash':
+                    job['request']['request_hash'] = 'wrong'
+                elif corruption == 'lane_answers':
+                    snapshot['lanes']['jev']['selection']['answers']['refund-approval'] = 'not_relevant'
+                elif corruption == 'attempts':
+                    job['attempts'] = []
+                elif corruption == 'invocation':
+                    job['result']['invocation']['attempts_started'] = 0
+                    snapshot['lanes']['jev']['selection']['result'] = copy.deepcopy(job['result'])
+                    job['attempts'][0]['body']['result'] = copy.deepcopy(job['result'])
+                elif corruption == 'attempt_result':
+                    job['attempts'][0]['body']['result']['request_hash'] = 'wrong'
+                elif corruption == 'new_calls':
+                    job['attempts'][0]['new_calls'] = 0
+                    job['new_calls'] = 0
+                    snapshot['lanes']['jev']['selection']['new_calls'] = 0
+                elif corruption == 'model':
+                    job['result']['model'] = 'substituted'
+                    snapshot['lanes']['jev']['selection']['result'] = copy.deepcopy(job['result'])
+                    job['attempts'][0]['body']['result'] = copy.deepcopy(job['result'])
+                elif corruption == 'failed_result':
+                    job['result']['error'] = {'kind': 'timeout', 'message': 'failed'}
+                    snapshot['lanes']['jev']['selection']['result'] = copy.deepcopy(job['result'])
+                    job['attempts'][0]['body']['result'] = copy.deepcopy(job['result'])
+                elif corruption == 'attempt_status':
+                    job['attempts'][0]['status'] = 'failed'
+                else:
+                    snapshot['lanes']['jev']['selected_policy_ids'] = []
+                evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+                with self.assertRaisesRegex(ValueError, 'artifact'):
+                    evaluate.score_run(self.out, gold)
+
+    def test_projection_excludes_failed_and_undispatched_assessments(self):
+        choose = lambda req, p: {q['id']: 'relevant' for q in req['questions']} if req['stage'] == 'selection' else {}
+        metrics = self.run_mock(choose, lambda req, p: {'kind': 'timeout', 'message': 'failed'} if p == 'jev' and req['stage'] == 'assessment' else None)
+        projection = metrics['providers']['jev']['pipeline']['projection_per_1000_snapshots']
+        self.assertEqual(projection['sample_count'], 0)
+        self.assertIsNone(projection['amount_usd'])
+        self.assertEqual(projection['assessment_failure_count'], 5)
+        self.out = self.out.parent / 'blocked-assessment'
+        self.protocol['execution']['call_cap'] = 2
+        metrics = self.run_mock(choose)
+        projection = metrics['providers']['jev']['pipeline']['projection_per_1000_snapshots']
+        self.assertEqual(projection['sample_count'], 0)
+        self.assertIsNone(projection['amount_usd'])
+        self.assertEqual(projection['assessment_failure_count'], 1)
+        self.assertEqual(projection['selection_failure_count'], 4)
+
+    def test_prompt_freeze_covers_assessment_without_assessment_dispatch(self):
+        self.run_mock()
+        first = evaluate._read(self.out / 'manifest.json')
+        original = models.build_request
+        def changed_assessment(stage, snapshot, selected_policy_ids=None):
+            request = original(stage, snapshot, selected_policy_ids)
+            if stage == 'assessment':
+                for question in request['questions']:
+                    question['instructions'] += ' Changed assessment-only instruction.'
+                request['request_hash'] = evaluate._hash({k: v for k, v in request.items() if k != 'request_hash'})
+            return request
+        self.out = self.out.parent / 'changed-assessment-template'
+        with patch.object(models, 'build_request', side_effect=changed_assessment):
+            self.run_mock()
+        second = evaluate._read(self.out / 'manifest.json')
+        self.assertNotEqual(first['hashes']['prompts'], second['hashes']['prompts'])
+        self.assertEqual(first['prompt_definitions']['selection'], second['prompt_definitions']['selection'])
+        self.assertEqual(len(second['prompt_definitions']['assessment']), 12)
+        self.assertTrue(all(req['stage'] == 'selection' for req in self.packets))
