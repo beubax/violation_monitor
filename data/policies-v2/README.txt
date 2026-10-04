@@ -10,12 +10,13 @@ documents/ contains the example inputs. records.json contains the corresponding
 example outputs. The records are drafts pending human review. Each requirement
 and exception cites a clause in its source document.
 
-This collection is separate from the existing clinic-p1-v1 fixtures and runtime.
-The existing application does not load these records yet. They define the
-proposed policy-driven comparison; they do not replace the old benchmark gold.
+The current application loads this collection exclusively. The clinic-p1-v1
+fixtures and gold are historical archives; no v1 runtime or playback path remains.
+V2 gold remains separate from policy records and is author-reviewed/provisional,
+without independent human adjudication. See evals/policy-v2-review.md.
 
 Demo: open a source document beside its record, show the requirements and
-exceptions, then explain that the proposed evaluator receives both original
+exceptions, then explain that the evaluator receives both original
 clauses and structured questions. Describe this as an illustrative ingestion
 input/output pair, not a demonstrated ingestion capability.
 
@@ -28,7 +29,9 @@ Question criteria are shared across policies. Policies supply their own question
 wording and governing clauses. Selection is independent per policy, so one event
 can select several policies. Relevant and uncertain policies proceed to assessment.
 Question IDs are bookkeeping only; policy text and criteria must appear in the
-actual question/state supplied to either model.
+actual question/state supplied to either model. This records format's existing
+policy-records-v1 schema identifier versions the source/record contract; it does
+not refer to the retired 16-fact application format.
 
 V2 dataset and packet contract
 ------------------------------

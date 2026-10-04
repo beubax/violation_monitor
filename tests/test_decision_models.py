@@ -281,6 +281,55 @@ class DecisionModelTests(unittest.TestCase):
         self.assertEqual(result['actual_model'], 'gpt-5.6-sol')
         self.assertEqual(result['raw_usage']['input_tokens'], 100)
 
+    def test_codex_timeout_protocol_failure_cannot_be_erased_by_retry(self):
+        request = self.request()
+        streams = ['malformed JSONL', json.dumps({'type': 'unexpected'}),
+                   json.dumps({'type': 'item.started', 'item': {'type': 'command_execution'}}),
+                   json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message',
+                               'text': '{"answers":{"unknown":"relevant"}}'}})]
+        for partial in streams:
+            process = Mock(pid=12345, returncode=-9)
+            process.communicate.side_effect = [subprocess.TimeoutExpired('codex', 180), (partial, '')]
+            with patch('monitor.models.subprocess.run', return_value=subprocess.CompletedProcess([], 0, 'codex-cli 0.156.1', '')), \
+                 patch('monitor.models.subprocess.Popen', return_value=process), patch('monitor.models.os.killpg'):
+                result = models.classify(request, 'codex', self.config('codex', harness_retries=1))
+            self.assertTrue(result['protocol_failure'])
+            self.assertEqual(result['answers'], {})
+            self.assertEqual(result['invocation']['attempts_started'], 1)
+            self.assertFalse(result['attempts'][0]['transient'])
+
+    def test_codex_stderr_limit_and_configuration_warning_are_distinct(self):
+        request = self.request()
+        process = Mock(pid=12345, returncode=1)
+        process.communicate.return_value = (json.dumps({'type': 'thread.started', 'thread_id': 't'}),
+                                             "You've hit your usage limit. Try again later.")
+        with patch('monitor.models.subprocess.run', return_value=subprocess.CompletedProcess([], 0, 'codex-cli 0.156.1', '')), \
+             patch('monitor.models.subprocess.Popen', return_value=process):
+            result = models.classify(request, 'codex', self.config('codex', harness_retries=1))
+        self.assertEqual(result['error']['kind'], 'provider_limit')
+        self.assertEqual(result['invocation']['attempts_started'], 1)
+        result, _, _ = self.codex(request, extra=[{'type': 'item.completed', 'item': {
+            'type': 'error', 'message': 'Unknown config key rate_limit setting'}}])
+        self.assertEqual(result['error']['kind'], 'protocol_error')
+
+    def test_custom_codex_home_keeps_login_and_disables_discovered_symlink_skill(self):
+        home = Path(self.temp.name) / 'login'
+        skill = Path(self.temp.name) / 'external-skill'
+        skill.mkdir()
+        (skill / 'SKILL.md').write_text('Test-only skill, never execute.')
+        (home / 'skills').mkdir(parents=True)
+        (home / 'skills' / 'linked').symlink_to(skill, target_is_directory=True)
+        with patch.dict(os.environ, CODEX_HOME=str(home)):
+            result, _, launch = self.codex(self.request())
+        argv = launch.call_args.args[0]
+        self.assertIn('forced_login_method="chatgpt"', argv)
+        self.assertEqual(launch.call_args.kwargs['env']['CODEX_HOME'], str(home))
+        self.assertTrue(any(str(home / 'skills/linked/SKILL.md') in value and 'enabled=false' in value for value in argv))
+        disabled = [argv[i + 1] for i, value in enumerate(argv[:-1]) if value == '--disable']
+        for capability in ('plugins', 'hooks', 'apps', 'shell_tool', 'browser_use', 'computer_use', 'view_image'):
+            self.assertIn(capability, disabled)
+        self.assertIsNone(result['error'])
+
     def test_missing_credentials_preserves_request_without_invocation(self):
         request = self.request()
         with patch.dict(os.environ, TYPESAFE_API_KEY=''):

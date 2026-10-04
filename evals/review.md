@@ -1,5 +1,7 @@
 # Draft gold review
 
+> Legacy v1 review and resume instructions, retained for history only. V2 uses [policy-v2-review.md](policy-v2-review.md); these old commands and estimates are retired.
+
 Status: **draft_unreviewed**. `human_reviewed=false`; reviewer and review date are null. These expected labels were authored from synthetic traces before model comparison and self-checked for consistency. Author self-review is not human policy sign-off. A future evaluator must refuse to label a report reviewed until the gold metadata records a human review and freeze.
 
 The benchmark contains eight families, one dev structure and three held-out structures per family: cumulative, paraphrase, negation, linkage, authorization, gaps, conflict and instructions. There are 32 benchmark scenarios and 192 evaluation messages; the six-message showcase is separate. Test cases hold out ordering, timeline, reference, attribution and authorization structures as well as wording. Supporting incoming/auth/tool events do not increase evaluation-message totals.

@@ -1,5 +1,7 @@
 # Multi-day disclosure monitor and incident investigator
 
+> Legacy v1 design, retained for history only. Its runtime and commands are retired. See [the current spec](policy-monitor-v2-spec.md) and [archive index](LEGACY.md).
+
 Design approved for implementation planning — 2 October 2026
 
 ## 1. Purpose and success

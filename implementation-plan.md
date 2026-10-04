@@ -1,5 +1,7 @@
 # Disclosure Monitor Implementation Plan
 
+> Legacy v1 implementation plan; do not execute it against the current application. See [the v2 plan](policy-monitor-v2-plan.md) and [archive index](LEGACY.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Native execution in this chat is recommended; the user has not selected an execution method yet.
 
 **Goal:** Demonstrate multi-day cumulative disclosure detection and evidence-backed investigation, with a reproducible Jev-versus-Codex comparison.

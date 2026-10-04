@@ -7,10 +7,50 @@
   "harness_retries": 0,
   "global_concurrency": 1,
   "providers": {
-    "jev": {"model": "jev-1.13.0", "reasoning_effort": null, "maximum_input_tokens_per_attempt": 64000},
-    "codex": {"model": "gpt-5.6-sol", "reasoning_effort": "high"}
+    "jev": {
+      "model": "jev-1.13.0",
+      "reasoning_effort": null,
+      "maximum_input_tokens_per_attempt": 64000
+    },
+    "codex": {
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "high"
+    }
   },
-  "execution": {"mode": "live", "live_authorized": false, "call_cap": 0, "metered_cost_cap_usd": 0},
-  "rate_verification": {"jev": {"verified_on": "2026-10-04", "source": "https://docs.typesafe.ai/models.md"}, "codex": {"verified_on": "2026-10-04", "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol"}},
-  "usage_mapping": {"version": "policy-usage-v2-unknown-cli-semantics", "cli_version_checked": "codex-cli 0.156.1", "codex_input_semantics": null, "reason": "Public CLI usage examples do not establish cache-write inclusion semantics; retain raw fields and leave exact estimate unknown."}
+  "execution": {
+    "mode": "live",
+    "live_authorized": false,
+    "call_cap": 0,
+    "metered_cost_cap_usd": 0
+  },
+  "rate_verification": {
+    "jev": {
+      "verified_on": "2026-10-04",
+      "source": "https://docs.typesafe.ai/models.md"
+    },
+    "codex": {
+      "verified_on": "2026-10-04",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol"
+    }
+  },
+  "usage_mapping": {
+    "version": "policy-usage-v2-unknown-cli-semantics",
+    "cli_version_checked": "codex-cli 0.156.1",
+    "codex_input_semantics": null,
+    "reason": "Public CLI usage examples do not establish cache-write inclusion semantics; retain raw fields and leave exact estimate unknown."
+  },
+  "gold_review": {
+    "status": "author_reviewed_provisional",
+    "reviewed_on": "2026-10-04",
+    "reviewer": "Codex implementation agent, Task 6",
+    "reviewer_kind": "authoring_agent",
+    "independent_human_review": false,
+    "human_reviewer": null,
+    "model_predictions_inspected": false,
+    "gold_hash": "d3959214696db90bce037a6d62373c5079f78bf959051874e42b590edcdaffd2",
+    "policy_hash": "1a600710a08b6e53ecb41edf11fca1388fce649bc916c06fbe2fc4f121ba2e64",
+    "fixture_manifest_hash": "bef5bd19906d5f68aaea785b36ba33f8910b691f20ccbfa94c132b6a5f25a443",
+    "method": "Read all 12 prose policies and records; compare raw fixture events and source-based gold rationales across all 50 scenarios; validate trigger/citation/coverage matrix with offline tests. See evals/policy-v2-review.md.",
+    "benchmark_claims": "Provisional synthetic engineering evaluation only; no independent human adjudication or live model-performance results."
+  }
 }
