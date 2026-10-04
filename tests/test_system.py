@@ -822,6 +822,17 @@ class ModelTests(unittest.TestCase):
             result = self.models.classify_codex(self.packet, self.config)
         self.assertEqual(result["error"]["kind"], "provider_limit")
 
+    def test_codex_stderr_account_limit_survives_startup_jsonl(self):
+        startup = json.dumps({"type": "thread.started", "thread_id": "thread-1"})
+        process = self.process(startup, stderr="You've hit your usage limit. Try again later.", code=1)
+        with self.codex(process) as launch:
+            result = self.models.classify_codex(self.packet, self.config)
+        self.assertEqual(result["error"]["kind"], "provider_limit")
+        self.assertIn("usage limit", result["error"]["message"].lower())
+        self.assertEqual(launch.call_count, 1)
+        self.assertFalse(result["protocol_failure"])
+        self.assertEqual(result["labels"], {})
+
     def test_codex_configuration_warning_is_not_an_account_limit(self):
         event = {"type": "item.completed", "item": {"type": "error", "message": "Unknown config key rate_limit setting"}}
         with self.codex(self.process(json.dumps(event), code=1)):

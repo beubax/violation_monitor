@@ -349,10 +349,17 @@ def _codex_attempt(packet, config, attempt, directory):
             except ValueError:
                 attempt["protocol_failure"] = True
             return
+        # Preserve quota exhaustion even when Codex emitted startup JSONL first.
+        if process.returncode != 0 and _provider_limit(stderr):
+            try:
+                _codex_labels(stdout, packet, attempt, allow_incomplete=True)
+            except ProviderLimitError:
+                pass
+            except ValueError:
+                attempt["protocol_failure"] = True
+            raise ProviderLimitError(_redact(stderr))
         # Reject tools even when the process itself failed; never accept partial labels.
         if process.returncode != 0 and not stdout.strip():
-            if _provider_limit(stderr):
-                raise ProviderLimitError(_redact(stderr))
             _error(attempt, "process_error", f"Codex exited with status {process.returncode}")
             return
         labels = _codex_labels(stdout, packet, attempt)
