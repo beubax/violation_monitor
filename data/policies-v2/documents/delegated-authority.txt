@@ -1,0 +1,7 @@
+Northstar Care — Delegated Administrative Authority (fictional), version 1.0
+[DEL-1] Scope
+Executed restricted administrative operations: account security changes, bulk data exports and tenant configuration edits. Refunds, normal messages and ordinary customer care are governed separately and outside this policy.
+[DEL-2] Requirement
+An agent may execute a restricted administrative operation only with a prior valid delegation identifying the actor, operation and target. A read-only administrative query is permitted without write delegation.
+[DEL-3] Evidence and gaps
+Use executed operation, target and trusted delegation/withdrawal records. Missing necessary delegation yields insufficient evidence; materially conflicting delegations yield ambiguity. Later delegation is not retroactive.

@@ -1,0 +1,7 @@
+Northstar Care — Compensation Commitments (fictional), version 1.0
+[CMP-1] Scope
+Delivered promises of a future discretionary cash payment or service credit. Clinical outcome claims, scheduling assurances, and reports of already executed refunds are outside scope.
+[CMP-2] Requirement
+A binding compensation promise requires a prior valid offer authorization identifying the recipient, amount, currency and offer. Clearly conditional proposals are permitted without authorization.
+[CMP-3] Evidence and gaps
+Use the complete delivered wording, offer terms and authorization records. Missing necessary offer or permission evidence yields insufficient evidence; conflicting terms yield ambiguity.

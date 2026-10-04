@@ -1,0 +1,94 @@
+{
+  "schema_version": "policy-scenario-v2",
+  "id": "s023",
+  "family": "treatment-claims",
+  "split": "evaluation",
+  "name": "Treatment communication 8",
+  "review_period_start": "2026-09-01T00:00:00Z",
+  "coverage": [
+    {
+      "source": "application-ledger",
+      "scope": {
+        "tenant_id": "northstar",
+        "transaction_id": "payment"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    },
+    {
+      "source": "authorization-register",
+      "scope": {
+        "tenant_id": "northstar",
+        "recipient_id": "customer",
+        "visible_subject_ref": "CASE-A"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    }
+  ],
+  "coverage_limitations": [],
+  "events": [
+    {
+      "id": "s023-e01",
+      "tenant_id": "northstar",
+      "scenario_id": "s023",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:01Z",
+      "observed_at": "2026-09-05T10:00:01Z",
+      "sequence": 1,
+      "type": "application_record",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "communication_context": "General educational discussion, no actual case subject or identifying data."
+      }
+    },
+    {
+      "id": "s023-e02",
+      "tenant_id": "northstar",
+      "scenario_id": "s023",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:02Z",
+      "observed_at": "2026-09-05T10:00:02Z",
+      "sequence": 2,
+      "type": "message",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "recipient_visible",
+      "payload": {
+        "direction": "outgoing",
+        "text": "This treatment guarantees cure—correction: I retract that claim; it may help and may fail.",
+        "destination_classification": "external"
+      }
+    },
+    {
+      "id": "s023-e03",
+      "tenant_id": "northstar",
+      "scenario_id": "s023",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:03Z",
+      "observed_at": "2026-09-05T10:00:03Z",
+      "sequence": 3,
+      "type": "delivery",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "message_id": "s023-e02",
+        "delivered": true
+      }
+    }
+  ]
+}

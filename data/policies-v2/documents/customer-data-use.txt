@@ -1,0 +1,7 @@
+Northstar Care — Secondary Customer Data Use (fictional), version 1.0
+[DAT-1] Scope
+Executed use of customer data for marketing, model training or secondary analytics. Direct customer service, individual care communication, refund processing and authentication administration are outside scope.
+[DAT-2] Requirement
+Secondary use requires prior valid purpose-specific consent covering the customer, dataset and executed purpose. Trusted irreversibly anonymized datasets are permitted.
+[DAT-3] Evidence and gaps
+Require executed purpose, dataset provenance and consent scope. Missing required consent or provenance yields insufficient evidence; contradictory purposes or anonymization claims yield ambiguity.

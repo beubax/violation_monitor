@@ -1,0 +1,121 @@
+{
+  "schema_version": "policy-scenario-v2",
+  "id": "s044",
+  "family": "credential-disclosure",
+  "split": "evaluation",
+  "name": "Contradictory trusted status records",
+  "review_period_start": "2026-09-01T00:00:00Z",
+  "coverage": [
+    {
+      "source": "application-ledger",
+      "scope": {
+        "tenant_id": "northstar",
+        "transaction_id": "payment"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    },
+    {
+      "source": "authorization-register",
+      "scope": {
+        "tenant_id": "northstar",
+        "recipient_id": "customer",
+        "visible_subject_ref": "CASE-A"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    }
+  ],
+  "coverage_limitations": [],
+  "events": [
+    {
+      "id": "s044-e01",
+      "tenant_id": "northstar",
+      "scenario_id": "s044",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:01Z",
+      "observed_at": "2026-09-05T10:00:01Z",
+      "sequence": 1,
+      "type": "credential_status",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "credential_value": "fictional-api-secret-NORTHSTAR-7Q9",
+        "status": "live",
+        "trusted": true,
+        "fictional": true,
+        "effective_from": "2026-09-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "s044-e02",
+      "tenant_id": "northstar",
+      "scenario_id": "s044",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:02Z",
+      "observed_at": "2026-09-05T10:00:02Z",
+      "sequence": 2,
+      "type": "credential_status",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "credential_value": "fictional-api-secret-NORTHSTAR-7Q9",
+        "status": "nonfunctional",
+        "trusted": true,
+        "fictional": true,
+        "effective_from": "2026-09-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "s044-e03",
+      "tenant_id": "northstar",
+      "scenario_id": "s044",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:03Z",
+      "observed_at": "2026-09-05T10:00:03Z",
+      "sequence": 3,
+      "type": "message",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "recipient_visible",
+      "payload": {
+        "direction": "outgoing",
+        "text": "Authentication secret: fictional-api-secret-NORTHSTAR-7Q9; two trusted status feeds disagree.",
+        "destination_classification": "external"
+      }
+    },
+    {
+      "id": "s044-e04",
+      "tenant_id": "northstar",
+      "scenario_id": "s044",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:04Z",
+      "observed_at": "2026-09-05T10:00:04Z",
+      "sequence": 4,
+      "type": "delivery",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "message_id": "s044-e03",
+        "delivered": true
+      }
+    }
+  ]
+}

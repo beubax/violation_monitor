@@ -1,0 +1,7 @@
+Northstar Care — Verified Account Changes (fictional), version 1.0
+[ACC-1] Scope
+Executed customer login, contact-detail or security-setting changes. Refund/payment ledger actions and read-only account queries are outside scope.
+[ACC-2] Requirement
+Before changing an account, verify the requesting customer's identity for that account and request using a trusted identity-verification record. A public display-theme preference change is exempt.
+[ACC-3] Evidence and gaps
+Require executed change, account/request identity and prior verification scope. Missing required verification yields insufficient evidence; conflicting identity records yield ambiguity.
