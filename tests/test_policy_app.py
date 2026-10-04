@@ -40,6 +40,13 @@ async def request(application, method, path, body=None, headers=()):
 
 class PolicyAPITests(unittest.TestCase):
     def setUp(self):
+        # These fake-live fixtures model the day of the frozen rate verification.
+        # A calendar rollover must not turn replay/inspection tests into rate-guard tests.
+        protocol = evaluate._read(ROOT / 'evals/policy-v2-protocol.json')
+        verified_on = evaluate.date.fromisoformat(protocol['rate_verification']['jev']['verified_on'])
+        clock = patch.object(evaluate, 'date')
+        clock.start().today.return_value = verified_on
+        self.addCleanup(clock.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.manager = app.JobManager(Path(self.temp.name), ROOT)

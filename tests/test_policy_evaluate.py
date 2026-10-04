@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from monitor import evaluate, models
+from monitor import engine, evaluate, models
 from tests.test_policy_engine import response
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,14 +65,16 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(lane['assessment']['eligible'], 0)
             self.assertGreater(lane['end_to_end']['routing_misses'], 0)
         gold = json.loads((ROOT / 'evals/policy-v2-gold.json').read_text())
-        with patch.object(models, 'classify', side_effect=AssertionError('rescore dispatched')):
+        with patch.object(models, 'classify', side_effect=AssertionError('rescore dispatched')), \
+                patch.object(evaluate, 'load_policies', side_effect=AssertionError('read mutable policy sources')), \
+                patch.object(evaluate, 'load_scenario', side_effect=AssertionError('read mutable fixtures')):
             self.assertEqual(evaluate.score_run(self.out, gold), metrics)
         for packet in self.packets:
             serialized = json.dumps(packet)
             for forbidden in ('rationale', 'expected_trigger_event_ids', 'gold'):
                 self.assertNotIn(forbidden, serialized)
         manifest = json.loads((self.out / 'manifest.json').read_text())
-        self.assertEqual(set(manifest['hashes']), {'fixtures', 'policies', 'prompts', 'models', 'gold', 'protocol'})
+        self.assertEqual(set(manifest['hashes']), {'fixtures', 'schedule', 'rate_cards', 'policies', 'prompts', 'models', 'gold', 'protocol'})
 
     def test_all_selected_conditional_and_paired_denominators_false_alerts(self):
         def choose(req, provider):
@@ -251,7 +253,7 @@ class EvaluationTests(unittest.TestCase):
 
     def test_gold_uncertain_applicability_is_not_assessment_eligible(self):
         row = {'snapshot_id': 'one', 'gold': {'selection': 'uncertain', 'assessment': 'ambiguous'},
-               'selected': True, 'selection': 'uncertain', 'assessment': 'violation_supported'}
+               'selected': True, 'selection': 'uncertain', 'assessment': 'violation_supported', 'emitted': True}
         score = evaluate._selection_score([row])
         self.assertIsNone(score['precision'])
         self.assertIsNone(score['recall'])
@@ -512,3 +514,145 @@ class EvaluationTests(unittest.TestCase):
                 projection = lane['pipeline']['projection_per_1000_snapshots']
                 self.assertEqual(projection['sample_count'], 4)
                 self.assertEqual(projection['missing_result_snapshot_count'], 1)
+
+    def test_schedule_gold_mapping_is_bound_to_frozen_snapshot_provenance(self):
+        self.run_mock()
+        original = evaluate._read(self.out / 'manifest.json')
+        gold = evaluate._read(self.out / 'gold.json')
+        for corruption in ('gold_mapping', 'rehash_gold_mapping', 'observed_at', 'sequence',
+                           'duplicate', 'fixture_hash', 'count', 'models_hash', 'protocol_hash',
+                           'policies_hash', 'rates'):
+            with self.subTest(corruption=corruption):
+                manifest = copy.deepcopy(original)
+                item = manifest['schedule'][0]
+                if corruption in ('gold_mapping', 'rehash_gold_mapping'):
+                    item.update(scenario_id='s007', trigger_event_id='s007-e04')
+                elif corruption == 'observed_at':
+                    item['observed_at'] = '2030-01-01T00:00:00Z'
+                elif corruption == 'sequence':
+                    item['sequence'] += 1
+                elif corruption == 'duplicate':
+                    manifest['schedule'].append(copy.deepcopy(item))
+                elif corruption == 'fixture_hash':
+                    item['fixture_hash'] = 'changed'
+                elif corruption == 'count':
+                    manifest['trigger_count'] += 1
+                elif corruption == 'rates':
+                    manifest['rate_cards']['jev']['input'] = '42'
+                else:
+                    manifest['hashes'][corruption.removesuffix('_hash')] = 'changed'
+                # A refreshed schedule checksum must not authorize a new gold mapping.
+                if corruption in ('rehash_gold_mapping', 'observed_at', 'sequence', 'duplicate'):
+                    manifest['hashes']['schedule'] = evaluate._hash(manifest['schedule'])
+                    manifest['hashes']['fixtures'] = evaluate._hash([
+                        {k: row[k] for k in ('scenario_id', 'trigger_event_id', 'fixture_hash', 'snapshot_id')}
+                        for row in manifest['schedule']])
+                evaluate._write(self.out / 'manifest.json', manifest)
+                with self.assertRaises(ValueError):
+                    evaluate.score_run(self.out, gold)
+
+    def test_source_map_corruption_cannot_remap_gold(self):
+        self.run_mock()
+        mappings = evaluate._read_jsonl(self.out / 'source-maps.jsonl')
+        mappings[0]['source_map']['e0005'] = 's007-e04'
+        evaluate._jsonl(self.out / 'source-maps.jsonl', mappings)
+        with self.assertRaises(ValueError):
+            evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))
+
+    def test_persisted_findings_and_history_are_required_for_detection_credit(self):
+        choose = lambda req, p: {q['id']: 'relevant' if req['stage'] == 'selection' else 'violation_supported'
+                                 for q in req['questions']}
+        self.run_mock(choose)
+        original = evaluate._read_jsonl(self.out / 'snapshots.jsonl')
+        gold = evaluate._read(self.out / 'gold.json')
+        for corruption in ('missing_findings', 'missing_both', 'unexpected', 'duplicate', 'id',
+                           'policy_id', 'policy_version', 'trigger_event_id', 'snapshot_id', 'provider',
+                           'request_hash', 'model_provenance', 'case_scope', 'history_result',
+                           'history_assessment', 'history_snapshot', 'history_missing', 'history_only', 'later_history_missing'):
+            with self.subTest(corruption=corruption):
+                snapshots = copy.deepcopy(original)
+                snapshot = snapshots[0]
+                finding = snapshot['findings'][0]
+                if corruption == 'missing_findings':
+                    snapshot['findings'] = []
+                elif corruption == 'missing_both':
+                    snapshot['findings'] = snapshot['history'] = []
+                elif corruption == 'duplicate':
+                    snapshot['findings'].append(copy.deepcopy(finding))
+                elif corruption == 'unexpected':
+                    snapshot['findings'].append(dict(finding, id='unexpected'))
+                elif corruption == 'history_only':
+                    snapshot['history'][0]['policy_version'] = 'changed'
+                elif corruption == 'later_history_missing':
+                    later = next(s for s in snapshots if len(s['history']) > len(s['findings']))
+                    later['history'] = copy.deepcopy(later['findings'])
+                elif corruption == 'history_missing':
+                    finding['history'] = []
+                elif corruption.startswith('history_'):
+                    key = {'history_result': 'result_ref', 'history_assessment': 'assessment',
+                           'history_snapshot': 'snapshot_id'}[corruption]
+                    finding['history'][0][key] = 'changed'
+                else:
+                    finding[corruption] = 'changed'
+                evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+                with self.assertRaisesRegex(ValueError, 'finding'):
+                    evaluate.score_run(self.out, gold)
+
+    def test_interruption_reopen_explicit_resume_export_scores_unknown_reservation(self):
+        failures = []
+        def fail_once(req, provider):
+            if provider == 'jev' and not failures:
+                failures.append(True)
+                return {'kind': 'timeout', 'message': 'failed'}
+        self.run_mock(error=fail_once)
+        original = evaluate._read_jsonl(self.out / 'snapshots.jsonl')
+        job = next(j for j in original[0]['jobs'] if j['provider'] == 'jev')
+        config = dict(self.protocol['execution'], providers=self.protocol['providers'])
+        db = engine.open_store(self.out / 'run.sqlite3')
+        try:
+            engine.resume_job(db, self.out.name, job['id'])
+            with self.assertRaises(KeyboardInterrupt):
+                engine.run_next(db, self.out.name, config, lambda *args: (_ for _ in ()).throw(KeyboardInterrupt()))
+        finally:
+            db.close()
+        db = engine.open_store(self.out / 'run.sqlite3')
+        try:
+            interrupted = engine.get_snapshot_results(db, self.out.name, original[0]['snapshot_id'])
+            self.assertEqual(interrupted['lanes']['jev']['selection']['status'], 'interrupted')
+            engine.resume_job(db, self.out.name, job['id'])
+            def success(req, provider, cfg):
+                result = response(req, provider)
+                result['attempts'][0].update(usage=result['usage'], wall_seconds=.2)
+                return result
+            engine.run_next(db, self.out.name, config, success)
+            exported = [engine.get_snapshot_results(db, self.out.name, r['snapshot_id']) for r in original]
+        finally:
+            db.close()
+        evaluate._jsonl(self.out / 'snapshots.jsonl', exported)
+        with patch.object(models, 'classify', side_effect=AssertionError('scoring called provider')):
+            metrics = evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))
+        lane = metrics['providers']['jev']
+        self.assertEqual(metrics['status'], 'incomplete')
+        self.assertEqual(lane['dispatch']['selection'], 7)
+        self.assertEqual(lane['dispatch_unknown_attempts']['selection'], 1)
+        self.assertEqual(lane['stages']['selection']['failed_requests'], 0)
+        self.assertEqual(lane['stages']['selection']['successful_requests'], 5)
+        self.assertIsNone(lane['pipeline']['cost']['amount_usd'])
+        self.assertEqual(lane['pipeline']['cost']['missing_usage_attempts'], 1)
+        self.assertEqual(lane['pipeline']['cost']['known_subtotal_usd'], '0.0000252')
+        self.assertFalse(lane['pipeline']['snapshots'][0]['latency_complete'])
+
+    def test_retry_latency_includes_failed_work_but_not_manual_resume_gap(self):
+        snapshots, _, failed = self.retry_history()
+        failed['body']['result']['attempts'][0]['wall_seconds'] = 3
+        failed['body']['result']['timing'] = {'first_attempt_seconds': 3, 'total_seconds': 3}
+        # Aggregate elapsed timing is not a substitute for measured provider work.
+        failed['body']['result']['timing']['total_seconds'] = 86403
+        evaluate._jsonl(self.out / 'snapshots.jsonl', snapshots)
+        lane = evaluate.score_run(self.out, evaluate._read(self.out / 'gold.json'))['providers']['jev']
+        stage = lane['stages']['selection']
+        self.assertEqual(stage['latency']['success']['samples_seconds'], [.2, .2, .2, .2, 3.2])
+        self.assertEqual(stage['latency']['failure']['samples_seconds'], [3])
+        self.assertEqual(stage['first_attempt_latency']['success']['samples_seconds'], [.2, .2, .2, .2, 3])
+        self.assertEqual(lane['pipeline']['latency']['samples_seconds'], [.2, .2, .2, .2, 3.2])
+        self.assertEqual(lane['pipeline']['latency']['total_seconds'], 4)

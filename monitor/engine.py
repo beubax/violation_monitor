@@ -87,15 +87,25 @@ def open_store(path: Path) -> sqlite3.Connection:
                     error = {"kind": "interrupted", "message": "worker stopped; explicit resumption required"}
                     reservation = db.execute("SELECT body,new_calls FROM policy_attempts WHERE job_id=? AND status='running'",
                                              (row["id"],)).fetchone()
+                    body = json.loads(reservation["body"]) if reservation else {}
                     if (row["provider"] == "jev" and reservation and reservation["new_calls"]
-                            and json.loads(reservation["body"]).get("execution_origin") == "live"):
+                            and body.get("execution_origin") == "live"):
                         reason = {"kind": "unknown_metered_usage", "message": "interrupted Jev invocation has unknown metered usage"}
                         db.execute("INSERT OR IGNORE INTO policy_provider_stops VALUES (?,?,?)",
                                    (row["run_id"], row["provider"], canonical_json(reason)))
-                    db.execute("UPDATE policy_jobs SET status='interrupted', error=? WHERE id=?", (canonical_json(error), row["id"]))
-                    db.execute("UPDATE policy_attempts SET status='interrupted' WHERE job_id=? AND status='running'", (row["id"],))
+                    replayed = body.get("execution_origin") == "recorded"
+                    body.update(result=None, error=error, replayed=replayed,
+                                reserved_calls=reservation['new_calls'] if reservation else 0)
+                    db.execute("UPDATE policy_jobs SET status='interrupted', result=NULL,error=?,replayed=? WHERE id=?",
+                               (canonical_json(error), replayed, row["id"]))
+                    db.execute("UPDATE policy_attempts SET status='interrupted',body=? WHERE job_id=? AND status='running'",
+                               (canonical_json(body), row["id"]))
                     lane = _lane(db, row)
-                    lane[row["stage"]] = {**lane[row["stage"]], "status": "interrupted", "error": error}
+                    lane[row["stage"]] = {**_stage("interrupted"), "error": error,
+                        "job_id": row["id"], "request_hash": row["request_hash"], "replayed": replayed,
+                        "new_calls": reservation["new_calls"] if reservation else 0}
+                    if row['stage'] == 'selection':
+                        lane['assessment'] = _stage('blocked_by_selection_failure')
                     _save_lane(db, row, lane)
         finally:
             _WORKER_LOCK.release()
