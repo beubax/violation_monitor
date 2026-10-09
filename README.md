@@ -50,6 +50,34 @@ TRACE_EXAMINER_TOKENIZER_TESTS=1 uv run --extra tokenizer --extra scoring pytest
 
 Tokenizer tests use the actual pinned Qwen tokenizer. Without that opt-in, they skip visibly; calibration solver tests require the scoring extra. The GPU-marked scoring test additionally requires `TRACE_EXAMINER_GPU_TESTS=1`, approved CUDA hardware and locally cached actual Qwen weights. These checks never use replacement tokenizers or models. CPU checks are not a GPU smoke result. `validate_training_identity` rejects unresolved dataset identity, unpinned model revisions, changed prompt fingerprints and invalid context limits. The default dataset fingerprint remains null until approved prepared artifacts exist, and dataset readiness gates remain unresolved.
 
+## Resumable training and private tracking
+
+`policy_trace_monitor.train.run_training(config, data_dir, output_dir, resume_from=None, *, persist=None, stop_after_checkpoint=None)` validates identities, readiness, train/validation hashes and split balance before loading any model or tokenizer. Training reads only `split_manifest.json`, `train.jsonl` and `validation.jsonl`; frozen test rows are never needed or read. The default unresolved dataset fingerprint and preparation readiness gates block execution. An actual audited preparation must supply `training_ready: true`, empty `pending_gates`, and the recorded usage approval. Do not change these flags to bypass the audit.
+
+The training stack is locked separately from the lightweight default installation. The tested CPU stack is torch 2.8.0, transformers 4.56.2, TRL 0.23.1, PEFT 0.17.1, accelerate 1.10.1, datasets 4.1.1, huggingface-hub 0.35.3, tokenizers 0.22.1, W&B 0.22.1 and Pydantic 2.11.10. The Pydantic pin avoids W&B's generated union-field metadata warnings in newer versions. `cuda` adds bitsandbytes 0.47.0 only on Linux x86_64; this local macOS test does not establish CUDA/image compatibility.
+
+```bash
+uv sync --locked --extra training --extra scoring
+TRACE_EXAMINER_TOKENIZER_TESTS=1 uv run --extra training --extra scoring pytest tests/test_train.py tests/test_tracking.py -m 'not gpu' -q -rs
+```
+
+The trainer requires one CUDA GPU with native BF16, uses NF4/double quantization, prepares the frozen base before attaching LoRA, and trains only adapter parameters. Both candidate label lengths determine eligibility; overlength examples are excluded without truncation and reported by ID privately in `coverage.json`. TRL receives pretokenized labels, skips dataset preparation and sets its internal `max_length=None`. Pilot uses up to 5,000 eligible examples/one epoch, while `configs/smoke.json` caps examples at 256 and optimizer steps at 20. Selection is deterministic within the prepared split; full and selected coverage counts are retained.
+
+Each run uses a new empty output directory. `resolved_config.json`, `fingerprints.json` and `run_manifest.json` preserve identity. The callback marks checkpoints complete only after adapter, optimizer, scheduler, trainer step and RNG files are closed and hashed. It commits the new complete checkpoint before pruning to two completed saves; partial directories cannot displace completed ones. Trainer's directory-based automatic pruning is disabled deliberately. `latest_complete_checkpoint(output_dir, fingerprints)` discovers usable saves; `validate_resume(checkpoint_dir, fingerprints)` verifies identity and integrity. Explicit resume must choose the newest verified checkpoint. Recovery can repeat steps observed after that checkpoint: prior local records remain, and attempt/segment provenance records the resumed step, previous observed step and rollback count. No advanced run automatically restarts from zero.
+
+After separate GPU authorization, the ordinary training CLI is:
+
+```bash
+python -m policy_trace_monitor.train --config APPROVED_CONFIG --data-dir APPROVED_TRAIN_VALIDATION --output-dir NEW_RUN
+python -m policy_trace_monitor.train --config APPROVED_CONFIG --data-dir APPROVED_TRAIN_VALIDATION --output-dir SAME_RUN --resume-from SAME_RUN/checkpoint-10
+```
+
+`stop_after_checkpoint=10` (CLI `--stop-after-checkpoint 10`) stops after a fully saved smoke checkpoint while keeping the frozen 20-step config unchanged. The `gpu` test uses two actual fresh subprocesses for stop-10/resume-20, hashes all frozen base parameters before/after each segment, checks adapter trainability, and reloads the final adapter for a real forward pass. It additionally requires `TRACE_EXAMINER_GPU_TESTS=1`, `TRACE_EXAMINER_GPU_DATA_DIR` pointing to approved prepared inputs, Linux CUDA dependencies, native BF16 and locally cached actual pinned Qwen weights. It remains pending; no model weights, GPU training or hosted tracking were used for CPU verification.
+
+Tracking defaults to explicit offline mode. Every restart writes a distinct actual SDK record under `tracking/<segment-id>/wandb`, preserving one logical run ID and an explicit `optimizer_step` axis. `metrics.jsonl`, `metrics.json` and the run manifest persist independently. `report_to=[]` and an aggregate allowlist prevent Trainer's broad automatic configuration upload. Code, git, console, machine metadata and automatic system capture are disabled; SDK workers clear inherited W&B configuration and run in isolated directories. Online mode requires a named approved private project/entity and existing `WANDB_API_KEY`; project privacy must be established separately. Offline records are never synced automatically.
+
+Only W&B runs in a bounded spawned worker; initialization/shutdown timeouts, queue overflow and tracking errors are sanitized into the local manifest. They cannot erase local metrics or checkpoints. Disk and persistence failures remain fatal. The optional no-argument `persist` callback lets Modal commit closed files after checkpoint saves, periodic metrics and final export. One writer per run is required; local files do not provide a distributed Volume lock. Peak GPU allocation/reservation and measured per-segment throughput are recorded; unavailable utilization is marked explicitly.
+
 ## First-version deliverables
 
 - A reproducible dataset audit and leakage-aware split manifest.

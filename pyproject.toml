@@ -12,6 +12,9 @@ dependencies = []
 [project.optional-dependencies]
 tokenizer = ["transformers==4.56.2", "huggingface-hub==0.35.3", "tokenizers==0.22.1"]
 scoring = ["torch==2.8.0", "scikit-learn==1.7.2"]
+# W&B 0.22.1 generated union metadata warns with Pydantic 2.14; test the compatible stack explicitly.
+training = ["torch==2.8.0", "transformers==4.56.2", "huggingface-hub==0.35.3", "tokenizers==0.22.1", "trl==0.23.1", "peft==0.17.1", "accelerate==1.10.1", "datasets==4.1.1", "wandb==0.22.1", "pydantic==2.11.10"]
+cuda = ["bitsandbytes==0.47.0; sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [dependency-groups]
 dev = ["pytest>=8.3,<9"]

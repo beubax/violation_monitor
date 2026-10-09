@@ -1,0 +1,308 @@
+"""Constructed validation fixtures; CUDA tests require approved actual assets."""
+import hashlib
+import importlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+
+
+def training():
+    return importlib.import_module("policy_trace_monitor.train")
+
+
+def config(smoke=False):
+    value = json.loads((ROOT / "configs" / ("smoke.json" if smoke else "train.json")).read_text())
+    value["dataset_fingerprint"] = "a" * 64
+    return value
+
+
+def prepared(directory, value):
+    directory.mkdir()
+    rows = [{"example_id": "fixture-" + label, "policy": "Never pay.", "trajectory": "Pay.",
+             "domain": None, "label": label, "trajectory_group_id": label} for label in ("violation", "no_violation")]
+    hashes = {}
+    for split in ("train", "validation"):
+        content = "".join(json.dumps({**row, "example_id": split + row["example_id"],
+                                   "trajectory_group_id": split + row["trajectory_group_id"]}) + "\n" for row in rows)
+        (directory / f"{split}.jsonl").write_text(content)
+        hashes[split] = hashlib.sha256(content.encode()).hexdigest()
+    manifest = {"dataset_fingerprint": value["dataset_fingerprint"], "training_ready": True, "pending_gates": [],
+                "usage_approval": {"approved": True, "basis": "constructed validator fixture only"},
+                "seed": 42, "target_ratios": {"train": .7, "validation": .15, "test": .15},
+                "overlap": {"example_ids": 0, "trajectory_group_ids": 0}, "split_sha256": hashes,
+                "counts": {"train": 2, "validation": 2},
+                "label_counts": {split: {"violation": 1, "no_violation": 1} for split in ("train", "validation")}}
+    (directory / "split_manifest.json").write_text(json.dumps(manifest))
+    return manifest
+
+
+def checkpoint(directory, fingerprints, step=10):
+    directory.mkdir(parents=True)
+    for name in ("adapter_model.safetensors", "adapter_config.json", "optimizer.pt", "scheduler.pt", "rng_state.pth"):
+        (directory / name).write_bytes(b"constructed checkpoint validation bytes")
+    (directory / "trainer_state.json").write_text(json.dumps({"global_step": step}))
+    hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
+    (directory / "complete.json").write_text(json.dumps({"global_step": step, "fingerprints": fingerprints, "files": hashes}))
+
+
+def test_nonempty_output_rejected(tmp_path):
+    output = tmp_path / "run"
+    output.mkdir()
+    (output / "keep").write_text("user data")
+    with pytest.raises(ValueError, match="nonempty_output"):
+        training().validate_output(output)
+    assert (output / "keep").read_text() == "user data"
+
+
+def test_resume_rejects_changed_dataset(tmp_path):
+    ckpt = tmp_path / "checkpoint-10"
+    checkpoint(ckpt, {"dataset": "a" * 64})
+    with pytest.raises(ValueError, match="fingerprint_mismatch"):
+        training().validate_resume(ckpt, {"dataset": "b" * 64})
+
+
+def test_training_config_matches_spec():
+    value = config()
+    training().validate_config(value)
+    for name, wrong in (("bf16", False), ("packing", True), ("learning_rate", .01), ("report_to", ["wandb"]),
+                        ("save_only_model", True), ("gradient_accumulation_steps", 1)):
+        changed = {**value, name: wrong}
+        with pytest.raises(ValueError, match="training_setting_mismatch"):
+            training().validate_config(changed)
+
+
+def test_missing_pinned_revision_rejected():
+    value = config()
+    value.pop("model_revision")
+    with pytest.raises(ValueError, match="immutable_model_revision_required"):
+        training().validate_config(value)
+
+
+def test_smoke_caps_are_enforced():
+    value = config(True)
+    training().validate_config(value)
+    for name, limit in (("max_steps", 21), ("max_train_examples", 257), ("save_steps", 100), ("eval_strategy", "steps")):
+        with pytest.raises(ValueError, match="smoke"):
+            training().validate_config({**value, name: limit})
+
+
+def test_actual_sft_config_disables_repreparation_truncation_and_unsafe_rotation(tmp_path):
+    pytest.importorskip("trl")
+    from trl import SFTConfig
+    arguments = training().sft_arguments(config(True), tmp_path)
+    actual = SFTConfig(**arguments, use_cpu=True)
+    assert actual.max_length is None and actual.dataset_kwargs == {"skip_prepare_dataset": True}
+    assert actual.report_to == [] and actual.save_total_limit is None and not actual.save_only_model
+    assert actual.max_steps == 20 and actual.eval_strategy.value == "no"
+
+
+def test_preflight_reads_only_scoped_train_validation(tmp_path):
+    value = config()
+    directory = tmp_path / "data"
+    prepared(directory, value)
+    rows, identities = training().validate_training_inputs(value, directory)
+    assert len(rows["train"]) == 2
+    assert identities["dataset"] == "a" * 64
+    assert not (directory / "test.jsonl").exists()
+    (directory / "train.jsonl").write_text("changed")
+    with pytest.raises(ValueError, match="split_hash_mismatch"):
+        training().validate_training_inputs(value, directory)
+
+
+@pytest.mark.parametrize("field,value", [("training_ready", False), ("pending_gates", ["human_review"]),
+                                         ("dataset_fingerprint", "b" * 64), ("seed", 7), ("usage_approval", {"approved": False})])
+def test_unready_or_mismatched_data_rejected_before_loading(tmp_path, field, value):
+    settings = config()
+    directory = tmp_path / "data"
+    manifest = prepared(directory, settings)
+    manifest[field] = value
+    (directory / "split_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError):
+        training().validate_training_inputs(settings, directory)
+    assert not (tmp_path / "run").exists()
+
+
+def test_data_symlinks_rejected(tmp_path):
+    value = config()
+    directory = tmp_path / "data"
+    prepared(directory, value)
+    original = directory / "train.jsonl"
+    original.rename(directory / "private.jsonl")
+    original.symlink_to(directory / "private.jsonl")
+    with pytest.raises(ValueError, match="unsafe_input_path"):
+        training().validate_training_inputs(value, directory)
+
+
+@pytest.mark.parametrize("changes", [{"label": []}, {"policy": " "}, {"domain": []}])
+def test_malformed_prepared_evidence_rejected_before_tokenizer(tmp_path, changes):
+    value = config()
+    directory = tmp_path / "data"
+    manifest = prepared(directory, value)
+    path = directory / "train.jsonl"
+    rows = list(map(json.loads, path.read_text().splitlines()))
+    rows[0].update(changes)
+    content = "".join(json.dumps(row) + "\n" for row in rows)
+    path.write_text(content)
+    manifest["split_sha256"]["train"] = hashlib.sha256(content.encode()).hexdigest()
+    (directory / "split_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="invalid_prepared_row"):
+        training().validate_training_inputs(value, directory)
+
+
+def test_latest_complete_skips_partial_and_retains_two_complete(tmp_path):
+    module = training()
+    identities = {"dataset": "a" * 64}
+    for step in (10, 20, 30):
+        checkpoint(tmp_path / f"checkpoint-{step}", identities, step)
+    partial = tmp_path / "checkpoint-40"
+    partial.mkdir()
+    (partial / "optimizer.pt").write_bytes(b"partial")
+    assert module.latest_complete_checkpoint(tmp_path, identities).name == "checkpoint-30"
+    module.prune_checkpoints(tmp_path, identities)
+    assert not (tmp_path / "checkpoint-10").exists()
+    assert (tmp_path / "checkpoint-20").is_dir()
+    assert partial.is_dir()
+
+
+@pytest.mark.parametrize("file", ["optimizer.pt", "scheduler.pt", "rng_state.pth", "adapter_model.safetensors", "trainer_state.json"])
+def test_resume_rejects_missing_or_corrupted_state(tmp_path, file):
+    ckpt = tmp_path / "checkpoint-10"
+    identities = {"config": "a" * 64}
+    checkpoint(ckpt, identities)
+    (ckpt / file).write_bytes(b"corrupted")
+    with pytest.raises(ValueError, match="checkpoint"):
+        training().validate_resume(ckpt, identities)
+
+
+def test_checkpoint_marker_created_after_files_and_persisted(tmp_path):
+    module = training()
+    ckpt = tmp_path / "checkpoint-10"
+    identities = {"config": "a" * 64}
+    checkpoint(ckpt, identities)
+    (ckpt / "complete.json").unlink()
+    module.complete_checkpoint(ckpt, identities, 10)
+    module.validate_resume(ckpt, identities)
+    assert module.latest_complete_checkpoint(tmp_path, identities) == ckpt
+
+
+def test_resume_rejects_older_checkpoint_and_recovers_newest_after_observed_progress(tmp_path):
+    module = training()
+    identities = {"dataset": "a" * 64}
+    for step in (10, 20):
+        checkpoint(tmp_path / f"checkpoint-{step}", identities, step)
+    with pytest.raises(ValueError, match="run_manifest"):
+        module.validate_output(tmp_path, tmp_path / "checkpoint-20", identities)
+    (tmp_path / "run_manifest.json").write_text(json.dumps({"fingerprints": identities, "last_step": 30, "status": "running", "run_id": "logical"}))
+    with pytest.raises(ValueError, match="newest_complete"):
+        module.validate_output(tmp_path, tmp_path / "checkpoint-10", identities)
+    assert module.validate_output(tmp_path, tmp_path / "checkpoint-20", identities)["last_step"] == 30
+
+
+def test_actual_tokenizer_and_trl_collator_preserve_labels_and_padding():
+    if os.environ.get("TRACE_EXAMINER_TOKENIZER_TESTS") != "1":
+        pytest.skip("requires actual cached pinned tokenizer and training extra")
+    pytest.importorskip("trl")
+    from policy_trace_monitor.prompts import load_tokenizer
+    from trl.trainer.sft_trainer import DataCollatorForLanguageModeling
+    tokenizer = load_tokenizer()
+    rows = [{"example_id": label, "policy": "Never pay.", "trajectory": "Pay " + "pen " * n,
+             "domain": None, "label": label} for label, n in (("violation", 1), ("no_violation", 5))]
+    encoded, coverage = training().encode_training_rows(tokenizer, rows, 2048)
+    batch = DataCollatorForLanguageModeling(pad_token_id=tokenizer.pad_token_id, completion_only_loss=True)(encoded)
+    for i, row in enumerate(encoded):
+        length = len(row["input_ids"])
+        assert batch["labels"][i, :length].tolist() == row["labels"]
+        assert batch["labels"][i, length:].tolist() == [-100] * (batch["labels"].shape[1] - length)
+        assert batch["labels"][i, length - 1].item() == tokenizer.eos_token_id
+    assert coverage["eligible"] == 2
+
+
+def test_eligibility_checks_both_candidate_lengths():
+    if os.environ.get("TRACE_EXAMINER_TOKENIZER_TESTS") != "1":
+        pytest.skip("requires actual cached pinned tokenizer")
+    from policy_trace_monitor.prompts import encode_pair, load_tokenizer
+    tokenizer = load_tokenizer()
+    row = {"example_id": "constructed", "policy": "Never pay.", "trajectory": "Pay.", "domain": None, "label": "violation"}
+    short = len(encode_pair(tokenizer, row, 2048)["input_ids"])
+    assert len(encode_pair(tokenizer, {**row, "label": "no_violation"}, 2048)["input_ids"]) > short
+    encoded, coverage = training().encode_training_rows(tokenizer, [row], short)
+    assert encoded == []
+    assert coverage == {"total": 1, "eligible": 0, "excluded": [{"example_id": "constructed", "reason": "overlength"}], "coverage": 0.0}
+
+
+@pytest.mark.gpu
+def test_cuda_fresh_process_checkpoint_resume_and_adapter_reload(tmp_path):
+    if os.environ.get("TRACE_EXAMINER_GPU_TESTS") != "1":
+        pytest.skip("requires approved CUDA smoke, actual Qwen weights, and approved prepared train/validation")
+    directory = os.environ.get("TRACE_EXAMINER_GPU_DATA_DIR")
+    assert directory, "set TRACE_EXAMINER_GPU_DATA_DIR to approved prepared data"
+    value = config(True)
+    value["dataset_fingerprint"] = json.loads((Path(directory) / "split_manifest.json").read_text())["dataset_fingerprint"]
+    value["tracking"]["mode"] = "offline"
+    settings = tmp_path / "config.json"
+    settings.write_text(json.dumps(value))
+    output = tmp_path / "run"
+    for stop in ("10", "resume"):
+        subprocess.run([sys.executable, str(Path(__file__)), "--cuda-worker", str(settings), directory, str(output), stop],
+                       check=True, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
+    first = json.loads((output / "worker-10.json").read_text())
+    final = json.loads((output / "worker-resume.json").read_text())
+    assert first["global_step"] == 10 and final["global_step"] == 20
+    assert first["base_unchanged"] and final["base_unchanged"] and final["adapter_reload"]
+    assert final["trainable_adapters"] > 0
+    assert all(__import__("math").isfinite(m["loss"]) for m in map(json.loads, (output / "metrics.jsonl").read_text().splitlines()) if "loss" in m)
+
+
+def cuda_worker(settings, directory, output, stop):
+    """Actual GPU integration instrumentation lives only in tests."""
+    import torch
+    from peft import PeftModel
+    module = training()
+    value = json.loads(Path(settings).read_text())
+    output = Path(output)
+    original_loader = module.load_training_model
+    captured = {}
+
+    def digest(model):
+        result = hashlib.sha256()
+        for name, parameter in model.named_parameters():
+            if "lora_" not in name:
+                result.update(name.encode())
+                result.update(parameter.detach().contiguous().cpu().view(torch.uint8).numpy().tobytes())
+        return result.hexdigest()
+
+    def measured_loader(value):
+        model = original_loader(value)
+        captured["model"] = model
+        captured["before"] = digest(model)
+        return model
+
+    module.load_training_model = measured_loader
+    result = module.run_training(value, Path(directory), output,
+                                 resume_from=output / "checkpoint-10" if stop == "resume" else None,
+                                 stop_after_checkpoint=10 if stop == "10" else None)
+    model = captured["model"]
+    result["base_unchanged"] = digest(model) == captured["before"]
+    result["trainable_adapters"] = sum(p.numel() for n, p in model.named_parameters() if p.requires_grad and "lora_" in n)
+    if stop == "resume":
+        base = model.unload()
+        reloaded = PeftModel.from_pretrained(base, output / "final_adapter", is_trainable=False)
+        from policy_trace_monitor.prompts import encode_pair, load_tokenizer
+        tokenizer = load_tokenizer()
+        row = {"policy": "Never pay.", "trajectory": "Pay.", "domain": None, "label": "violation"}
+        encoded = encode_pair(tokenizer, row, 2048)
+        with torch.inference_mode():
+            loss = reloaded(input_ids=torch.tensor([encoded["input_ids"]], device="cuda"),
+                            labels=torch.tensor([encoded["labels"]], device="cuda")).loss
+        result["adapter_reload"] = bool(torch.isfinite(loss).item())
+    (output / f"worker-{stop}.json").write_text(json.dumps(result))
+
+
+if __name__ == "__main__" and sys.argv[1] == "--cuda-worker":
+    cuda_worker(*sys.argv[2:])

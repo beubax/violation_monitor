@@ -74,7 +74,12 @@ def test_label_scores_include_termination():
         with torch.inference_mode():
             logits = model(input_ids=ids).logits[0, boundary - 1:-1].float()
             reference = torch.log_softmax(logits, dim=-1).gather(-1, ids[0, boundary:, None]).sum().item()
+            labels = ids.clone()
+            labels[:, :boundary] = -100
+            supervised_count = (labels[:, 1:] != -100).sum().item()
+            independent = -model(input_ids=ids, labels=labels).loss.item() * supervised_count
         assert result["log_probabilities"][label] == pytest.approx(reference, abs=1e-5)
+        assert result["log_probabilities"][label] == pytest.approx(independent, abs=1e-3)
         assert result["completion_token_counts"][label] == ids.shape[1] - boundary
     assert result["example_id"] == row["example_id"]
     assert result["score"] == pytest.approx(result["log_probabilities"]["violation"] - result["log_probabilities"]["no_violation"])

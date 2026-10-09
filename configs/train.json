@@ -53,5 +53,9 @@
   "max_concurrent_jobs": 1,
   "compute_envelope_usd": 20,
   "launch_approved": false,
-  "tracking": {"mode": "disabled", "project": null, "entity": null}
+  "run_kind": "pilot",
+  "max_train_examples": 5000,
+  "max_steps": -1,
+  "eval_strategy": "steps",
+  "tracking": {"mode": "offline", "project": "trace-examiner-local", "entity": null, "group": "qlora-v1", "run_id": null, "private_project_approved": false}
 }
