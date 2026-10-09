@@ -9,6 +9,10 @@ description = "Policy-conditioned agent trace classification experiment"
 requires-python = ">=3.12,<3.13"
 dependencies = []
 
+[project.optional-dependencies]
+tokenizer = ["transformers==4.56.2", "huggingface-hub==0.35.3", "tokenizers==0.22.1"]
+scoring = ["torch==2.8.0", "scikit-learn==1.7.2"]
+
 [dependency-groups]
 dev = ["pytest>=8.3,<9"]
 

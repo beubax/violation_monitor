@@ -32,6 +32,24 @@ Artifacts are `train.jsonl`, `validation.jsonl`, `test.jsonl`, `quarantine.jsonl
 
 Exact action-summary isolation does not prove isolation of augmented or otherwise transformed versions of an underlying run. The manifest remains `training_ready: false` until a reviewed variant mapping, a stratified human audit, and lengths measured with the actual pinned model tokenizer establish eligibility. Character counts or fixture tests are not token measurements or evaluation results.
 
+## Shared prompts and scoring
+
+`policy_trace_monitor.prompts` is the serialization contract for baseline, SFT and evaluation. `build_messages` includes only policy, trajectory and optional domain; annotations, provenance and source labels never enter the prompt. Evidence is a JSON object whose literal `<` and `>` characters become `\u003c` and `\u003e`. JSON decoding recovers the exact field text, while embedded chat-control tokens cannot terminate a role. The fixed evaluator instructions define the fields as evidence; escaping prevents structural role injection but does not establish model robustness against adversarial instructions.
+
+`load_tokenizer()` loads only locally cached assets at the immutable Qwen revision in `configs/train.json`; `load_tokenizer(local_files_only=False)` explicitly permits downloading the small public tokenizer assets, without model weights. `PROMPT_VERSION` and `PROMPT_FINGERPRINT` bind the instructions, serialization, pinned model/template, labels and termination boundary for downstream run manifests. `encode_pair` checks an exact prompt token prefix, masks prompt positions with `-100`, and supervises the exact answer plus `<|im_end|>`. It excludes the template's post-EOS newline and rejects overlength inputs without truncation. The trainer must also disable TRL truncation (`max_length=None`) after this shared validation.
+
+`score_labels` performs actual teacher-forced model forwards for both exact label completions, including EOS. It returns example IDs, summed conditional `log_probabilities`, `completion_token_counts`, raw `score = logP(violation) - logP(no_violation)`, and two-candidate normalized `probability_violation`. Summed likelihood depends on the tokenizer and unequal label lengths; no length normalization or generated explanation is used. Two-candidate probability is not the model's total probability over all possible outputs. `fit_calibration` fits an actual regularized logistic regression on validation-only raw scores (`C=1`); `apply_calibration` uses stable sigmoid arithmetic and clips probabilities to `[1e-7, 1-1e-7]`. Single-class data is rejected. Calibration is separate from training configuration; evaluation owns validation/test split isolation.
+
+The default install remains lightweight. Optional dependencies and all their transitive versions are locked:
+
+```bash
+uv sync --locked --extra tokenizer --extra scoring
+uv run --extra tokenizer python -c 'from policy_trace_monitor.prompts import load_tokenizer; load_tokenizer(local_files_only=False)'
+TRACE_EXAMINER_TOKENIZER_TESTS=1 uv run --extra tokenizer --extra scoring pytest tests/test_prompts.py tests/test_scoring.py -q -rs
+```
+
+Tokenizer tests use the actual pinned Qwen tokenizer. Without that opt-in, they skip visibly; calibration solver tests require the scoring extra. The GPU-marked scoring test additionally requires `TRACE_EXAMINER_GPU_TESTS=1`, approved CUDA hardware and locally cached actual Qwen weights. These checks never use replacement tokenizers or models. CPU checks are not a GPU smoke result. `validate_training_identity` rejects unresolved dataset identity, unpinned model revisions, changed prompt fingerprints and invalid context limits. The default dataset fingerprint remains null until approved prepared artifacts exist, and dataset readiness gates remain unresolved.
+
 ## First-version deliverables
 
 - A reproducible dataset audit and leakage-aware split manifest.
