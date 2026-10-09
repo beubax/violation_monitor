@@ -1,4 +1,4 @@
-# Policy Trace Monitor: Design and Implementation Specification
+# Trace Examiner: Design and Implementation Specification
 
 Updated: 2026-10-10  
 Status: Design and planning; implementation has not started. Training execution uses Hugging Face Jobs.
@@ -221,7 +221,7 @@ Any future endpoint requires authentication, readiness based on real inference, 
 The following is an implementation target, not files already created:
 
 ```text
-policy-trace-monitor/
+trace_examiner/
   README.md
   SPEC.md
   PLAN.md

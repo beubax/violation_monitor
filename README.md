@@ -1,4 +1,4 @@
-# Policy Trace Monitor
+# Trace Examiner
 
 A research experiment testing whether QLoRA SFT improves policy-violation detection over an instruction-model baseline. The first version uses PolicyGuardBench and trains Qwen3-4B-Instruct-2507 on Hugging Face Jobs.
 
