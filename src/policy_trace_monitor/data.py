@@ -8,7 +8,7 @@ import re
 import sys
 
 from . import __version__
-from .splits import LABELS, split_records, validate_splits
+from .splits import LABELS, split_records, split_published_records, track_targets
 
 
 def fingerprint(value) -> str:
@@ -89,6 +89,8 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
         raise ValueError("invalid_config_file") from None
     if not isinstance(config, dict):
         raise ValueError("invalid_config_structure")
+    track_id = config.get("track_id", "grouped")
+    targets = track_targets(track_id)
     approval = config.get("usage_approval")
     if not isinstance(approval, dict) or approval.get("approved") is not True or not isinstance(approval.get("basis"), str) or not approval["basis"].strip():
         raise ValueError("usage_approval_required")
@@ -117,6 +119,9 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
             row = json.loads(line)
             if isinstance(row, dict) and "source_row_id" in row:
                 source_row_id = row["source_row_id"]
+            if track_id == "published" and (not isinstance(source_row_id, str)
+                    or not re.fullmatch(r"(?:train|test):[0-9]+", source_row_id) or source_row_id in seen_source_ids):
+                raise ValueError("published_source_membership_required")
             if not isinstance(source_row_id, str) or not re.fullmatch(r"(?:train|test|local):[0-9]+", source_row_id):
                 raise ValueError("invalid_source_row_id")
             if source_row_id in seen_source_ids:
@@ -124,6 +129,8 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
             seen_source_ids.add(source_row_id)
             records.append(normalize_row(row, source_row_id, revision))
         except ValueError as error:
+            if str(error) == "published_source_membership_required":
+                raise
             # Raw input stays immutable; exclusions carry pointers, never trace text.
             reason = "invalid_json" if isinstance(error, json.JSONDecodeError) else str(error)
             valid_id = isinstance(source_row_id, str) and re.fullmatch(r"(?:train|test|local):[0-9]+", source_row_id)
@@ -137,8 +144,11 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
     if seed != 42:
         readiness["pending_gates"].append("split_contract_seed")
         readiness["training_ready"] = False
-    partitions = split_records(unique, seed)
-    validate_splits(partitions)
+    track_metadata = {"overlap": {"example_ids": 0, "trajectory_group_ids": 0}}
+    if track_id == "published":
+        partitions, track_metadata = split_published_records(unique, seed)
+    else:
+        partitions = split_records(unique, seed)
     if readiness["accepted_max_length"] is not None:
         lengths = readiness_audit["token_lengths"]
         eligible = {row["example_id"] for row in lengths["pair_lengths"] if row["eligible"]}
@@ -150,36 +160,37 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
         if any(set(coverage["eligible_label_counts"]) != LABELS for coverage in lengths["split_coverage"].values()):
             readiness["pending_gates"].append("eligible_split_class_coverage")
             readiness["training_ready"] = False
-    identity_manifest = {**readiness, "dataset_fingerprint": fingerprint(unique)}
+    dataset_fingerprint = fingerprint({"track_id": track_id, "records": unique})
+    identity_manifest = {**readiness, "track_id": track_id, "dataset_fingerprint": dataset_fingerprint}
     config_copies = identity_config_copies(config, config_path.parent, identity_manifest)
     output_dir.mkdir(parents=True, exist_ok=True)
     split_hashes = {name: write_jsonl(output_dir / f"{name}.jsonl", rows) for name, rows in partitions.items()}
     quarantine_hash = write_jsonl(output_dir / "quarantine.jsonl", quarantine)
     published = output_dir / "published"
     published.mkdir()
-    published_counts = {}
+    published_counts, published_hashes = {}, {}
     conflict_ids = {q["example_id"] for q in conflicts}
     for name in ("train", "test"):
         rows = [r for r in records if name in r["published_splits"] and r["example_id"] not in conflict_ids]
-        write_jsonl(published / f"{name}.jsonl", rows)
+        published_hashes[name] = write_jsonl(published / f"{name}.jsonl", rows)
         published_counts[name] = len(rows)
-    audit = {"input_rows": len(lines), "parsed_rows": len(records), "prepared_pairs": len(unique),
+    audit = {"track_id": track_id, "input_rows": len(lines), "parsed_rows": len(records), "prepared_pairs": len(unique),
              "quarantined_rows": len(quarantine), "duplicate_rows": len(records) - len(unique) - len(conflicts),
              "quarantine_reasons": dict(Counter(q["reason"] for q in quarantine)),
              "domains": dict(Counter(r["domain"] for r in unique)), "labels": dict(Counter(r["label"] for r in unique)),
              "trajectory_groups": len({r["trajectory_group_id"] for r in unique}),
              "policy_family_grouping": "unresolved", **readiness_audit}
-    manifest = {"schema_version": 1, "source_revision": revision, "seed": seed,
+    manifest = {"schema_version": 1, "track_id": track_id, "source_revision": revision, "seed": seed,
                 "input_sha256": input_sha256, "config_sha256": fingerprint(config),
-                "dataset_fingerprint": fingerprint(unique),
+                "dataset_fingerprint": dataset_fingerprint,
                 "split_sha256": split_hashes, "quarantine_sha256": quarantine_hash,
                 "counts": {**{name: len(rows) for name, rows in partitions.items()}, "total": len(unique)},
                 "label_counts": {name: dict(Counter(r["label"] for r in rows)) for name, rows in partitions.items()},
                 "group_counts": {name: len({r["trajectory_group_id"] for r in rows}) for name, rows in partitions.items()},
-                "target_ratios": {"train": 0.7, "validation": 0.15, "test": 0.15},
+                "target_ratios": targets,
                 "grouping": audit["variant_grouping"],
-                "overlap": {"example_ids": 0, "trajectory_group_ids": 0}, "exclusions": len(quarantine),
-                "published_split_counts": published_counts, "usage_approval": approval,
+                **track_metadata, "exclusions": len(quarantine),
+                "published_split_counts": published_counts, "published_split_sha256": published_hashes, "usage_approval": approval,
                 **readiness}
     if config_copies:
         (output_dir / "configs").mkdir()

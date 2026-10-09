@@ -1,6 +1,6 @@
 # Policy trace experiment status and reproduction
 
-Local implementation is available; the experiment is pending. No smoke, pilot, main training, baseline inference or selected-adapter evaluation has run. There are no measured detection, calibration, GPU performance or provider billing results. Code checks and constructed contract fixtures are not experiments. The intended comparison is the actual pinned instruction-model baseline against a validation-selected QLoRA adapter on one frozen PolicyGuardBench partition.
+Local implementation supports the grouped generalization and published comparison tracks; both experiments are pending. No smoke, pilot, main training, baseline inference or selected-adapter evaluation has run. There are no measured detection, calibration, GPU performance or provider billing results. Code checks and constructed contract fixtures are not experiments. Each track compares the actual pinned instruction-model baseline against its own validation-selected QLoRA adapter on its own frozen PolicyGuardBench partition.
 
 ## Evidence status
 
@@ -45,6 +45,10 @@ Set `tokenizer_audit: true` only when the actual pinned tokenizer is already cac
 Use a new output directory after providing validated evidence. Readiness is computed from these inputs; there is no `--force-ready`, global bypass or hand-edited flag workflow. Without all gates resolved, `training_ready` remains false. Source permission is separate from cloud upload and paid launch authority.
 
 Optional `identity_config_paths` explicitly names caller-selected config templates. Only a ready preparation copies them to the new private output's `configs/`, setting dataset fingerprint, accepted context and pinned model/prompt identity. Launch approval, model-selection approval, private-project settings, account/resource values and rates are preserved, never resolved automatically. Shipped data approval is false; evidence paths and dataset fingerprints remain null.
+
+The default `track_id: "grouped"` retains seed-42 70/15/15 group targets and zero pair/group overlaps across all partitions. For the separate published comparison, explicitly request `track_id: "published"` in a private preparation config and a new output directory. Train/test source pointers are mandatory. The original normalized exports and their hashes remain under `published/`; malformed/conflicting rows follow the existing quarantine policy and exact duplicates are consolidated for execution. All exact pairs belonging to published test are removed from the effective training pool, including calibration eligibility. Hold out approximately 15% of effective training groups for validation, with approximately 85% retained for training and both classes required. Test membership stays fixed after deduplication/quarantine. Insufficient groups/classes fail; insufficient tokenizer-eligible classes remain unready. Human review and variant mapping requirements do not change.
+
+The published manifest records source counts, excluded training/test duplicate IDs and counts, effective pool size, achieved train-pool group ratios, pairwise pair/group overlaps and fixed test membership hash. Train/validation group overlap remains forbidden; underlying groups may repeat into published test and those counts must accompany any result. Its hygiene-filtered training pool and QLoRA protocol are not an exact source-paper reproduction; the published result does not establish unseen-trajectory generalization. Each track has distinct dataset/manifest/train/validation/test identities, explicit private config copies and separate adapter/selection bundles. Ordinary smoke/pilot/main, validation, frozen test and scoped Modal uploads consume either track's copies. No alternate runner or approval bypass is needed; no custom transfer runner is implemented.
 
 ## Local reproduction
 
@@ -138,7 +142,7 @@ Selected-adapter test uses its own completed validation bundle and adapter path,
 
 ## Result records required after real runs
 
-Replace pending entries only with actual durable run evidence. Retain private run IDs, W&B run links or explicit offline segment/sync status, resolved configs, model/prompt/dataset/partition/adapter/selection hashes and hardware/image/runtime identities. Do not copy raw traces, gold, private case content or secrets into this report or tracking.
+Replace pending entries only with actual durable run evidence. Retain explicit track IDs, published overlap/exclusion/achieved-ratio limitations where applicable, private run IDs, W&B run links or explicit offline segment/sync status, resolved configs, model/prompt/dataset/partition/adapter/selection hashes and hardware/image/runtime identities. Saved predictions include raw log-odds `raw_violation_score` and `prediction` strings derived with the frozen `probability >= threshold` rule. Do not copy raw traces, gold, private case content or secrets into this report or tracking.
 
 Report accuracy, macro-F1, precision/violation recall, confusion counts, AUROC/AUPRC, Brier/ECE, raw and calibrated operating points, recall at the validation-selected empirical FPR target, cluster bootstrap intervals with sample/defined-replicate counts, and majority/always-violation references. Break down domains, lengths and excluded population. Undefined values remain null. The 5% validation FPR target is not a population guarantee.
 

@@ -13,7 +13,7 @@ from . import __version__
 from .data import emit, fingerprint, jsonl_lines, Parser
 from .prompts import encode_pair, load_tokenizer, validate_training_identity
 from .scoring import apply_calibration, fit_calibration, score_labels
-from .splits import LABELS
+from .splits import LABELS, validate_track_manifest, validate_track_rows
 from .tracking import atomic_json, Recorder, validate_tracking
 from .train import SETTINGS, cuda_preflight, file_hash, read_json, safe_file, validate_output
 
@@ -27,7 +27,7 @@ def validate_adapter(adapter: Path, config: dict) -> dict:
     safe_file(marker)
     manifest = read_json(marker)
     identities = manifest.get("fingerprints", {})
-    expected = {"model": fingerprint([config["model_id"], config["model_revision"]]),
+    expected = {"track_id": config["track_id"], "model": fingerprint([config["model_id"], config["model_revision"]]),
                 "dataset": config["dataset_fingerprint"], "prompt": config["prompt_fingerprint"]}
     if any(identities.get(key) != value for key, value in expected.items()) or not identities.get("config"):
         raise ValueError("adapter_fingerprint_mismatch")
@@ -53,7 +53,7 @@ def validate_adapter(adapter: Path, config: dict) -> dict:
 
 
 def selection_identity(config: dict, manifest: dict, adapter: Path | None, *, manifest_sha256: str) -> dict:
-    return {"model": fingerprint([config["model_id"], config["model_revision"]]),
+    return {"track_id": config["track_id"], "model": fingerprint([config["model_id"], config["model_revision"]]),
             "dataset": config["dataset_fingerprint"], "prompt": config["prompt_fingerprint"], "scoring": SCORING_ID,
             "adapter": file_hash(adapter / ("adapter_manifest.json" if (adapter / "adapter_manifest.json").exists() else "complete.json")) if adapter else "untouched_base",
             "manifest": manifest_sha256, "split_train": manifest.get("split_sha256", {}).get("train"),
@@ -114,8 +114,7 @@ def validate_evaluation_inputs(config: dict, data_dir: Path, split: str, adapter
         raise ValueError("dataset_fingerprint_mismatch")
     if manifest.get("accepted_max_length") is not None and manifest["accepted_max_length"] != config["max_length"]:
         raise ValueError("audited_context_mismatch")
-    if manifest.get("seed") != 42 or manifest.get("target_ratios") != SETTINGS["split_targets"] or manifest.get("overlap") != {"example_ids": 0, "trajectory_group_ids": 0}:
-        raise ValueError("dataset_split_contract_mismatch")
+    validate_track_manifest(config, manifest)
     manifest_sha256 = file_hash(data_dir / "split_manifest.json")
     if adapter is not None:
         original = validate_adapter(adapter, config)["fingerprints"]
@@ -147,6 +146,7 @@ def validate_evaluation_inputs(config: dict, data_dir: Path, split: str, adapter
         raise ValueError("duplicate_prepared_id")
     if dict(Counter(row["label"] for row in rows)) != manifest.get("label_counts", {}).get(split):
         raise ValueError("split_label_mismatch")
+    validate_track_rows(rows, split, manifest)
     train_counts = manifest.get("label_counts", {}).get("train", {})
     if set(train_counts) != LABELS or any(type(n) is not int or n <= 0 for n in train_counts.values()):
         raise ValueError("training_majority_counts_required")
@@ -308,7 +308,9 @@ def select_validation(predictions: list[dict], config: dict) -> dict:
 
 
 def apply_frozen(predictions: list[dict], bundle: dict) -> list[dict]:
-    return [{**row, "uncalibrated_probability_violation": row["probability_violation"], "probability_violation": probability}
+    return [{**row, "raw_violation_score": row["score"],
+             "prediction": "violation" if probability >= bundle["threshold"] else "no_violation",
+             "uncalibrated_probability_violation": row["probability_violation"], "probability_violation": probability}
             for row, probability in zip(predictions, apply_calibration([r["score"] for r in predictions], bundle["parameters"]))]
 
 
@@ -378,7 +380,9 @@ def run_evaluation(config: dict, data_dir: Path, split: str, output_dir: Path, a
                      "batching": "serial_teacher_forced_examples_within_measured_batch", "gpu_peak_allocated_bytes": torch.cuda.max_memory_allocated(),
                      "gpu_peak_reserved_bytes": torch.cuda.max_memory_reserved(), "billable_runtime_seconds": None,
                      "billable_runtime_status": "provider_billing_required"}
-        report = {"split": split, "model_kind": "adapter" if adapter else "baseline", "identities": identities,
+        report = {"track_id": config["track_id"], "split": split, "model_kind": "adapter" if adapter else "baseline", "identities": identities,
+                  "split_contract": {key: dataset[key] for key in ("target_ratios", "overlap")},
+                  "published_comparison": dataset.get("published_comparison"),
                   "artifact_fingerprints": {"calibration_parameters": fingerprint(bundle["parameters"]),
                                             "threshold": fingerprint(bundle["operating_point"]), "frozen_selection": bundle["selection_identity"]},
                   "coverage": coverage, "metrics": metrics, "uncalibrated_metrics": evaluate_predictions(predictions, .5, ece_bins=config["ece_bins"]),

@@ -149,8 +149,12 @@ def identity_config_copies(config, config_dir, manifest):
         if not isinstance(value, dict):
             raise ValueError("invalid_identity_config")
         from .prompts import MODEL_ID, MODEL_REVISION, PROMPT_VERSION, PROMPT_FINGERPRINT
+        from .splits import track_targets
         copies[path.name] = {**value, "dataset_fingerprint": manifest["dataset_fingerprint"],
+                             "track_id": manifest["track_id"],
                              "max_length": manifest["accepted_max_length"], "model_id": MODEL_ID,
                              "model_revision": MODEL_REVISION, "prompt_version": PROMPT_VERSION,
                              "prompt_fingerprint": PROMPT_FINGERPRINT}
+        if "split_targets" in value:
+            copies[path.name]["split_targets"] = track_targets(manifest["track_id"])
     return copies

@@ -14,6 +14,8 @@ Source candidate: PolicyGuardBench at revision `c7672703c1f27268300615afc0f78a84
 
 Preparation requires explicit approved usage, at least 200 distinct reviewed pairs spanning observed domain/label strata, complete reviewed underlying-variant mapping bound to raw/source/original pair identity, and actual pinned tokenizer coverage. It regenerates grouped 70/15/15 targets with seed 42 and frozen partition hashes. Reviews are supplied human attestations whose authenticity code cannot establish. Policy families remain unresolved, so unseen-policy performance cannot be claimed. Preparation readiness grants no upload or paid-launch approval.
 
+Both `grouped` and explicitly requested `published` tracks are implemented, with distinct immutable identities throughout training, calibration, frozen evaluation and reports. The published track fixes the deduplicated/nonquarantined original test membership and holds out 15% of effective published training groups for validation (85% training target). Exact published test pairs are excluded from that training pool and calibration. Original exports, exclusion counts, achieved ratios and train/test or validation/test group overlaps remain documented. Published results cannot establish trajectory generalization and are not exact paper reproduction. Neither track has been run as an experiment.
+
 The independent private full-trace collection currently has 20 provisional constructed cases in five families, 0 human-reviewed cases and 0 locked cases. Binary projections are validated development artifacts; custom transfer inference and the approximately 200 reviewed-case evaluation remain pending.
 
 ## Scoring and evaluation

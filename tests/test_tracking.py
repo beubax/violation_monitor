@@ -56,7 +56,7 @@ def test_actual_offline_sdk_segments_preserve_logical_identity(tmp_path, monkeyp
     monkeypatch.setenv("WANDB_CONSOLE", "redirect")
     for resume_step in (0, 10):
         recorder = module.Recorder(tmp_path, settings, manifest, resumed_step=resume_step,
-                                   config={"learning_rate": .0001, "trace": "must-not-record"})
+                                   config={"track_id": "published", "learning_rate": .0001, "trace": "must-not-record"})
         assert recorder.sdk_process is not None and recorder.sdk_process.is_alive()
         recorder.log({"loss": 1.2, "learning_rate": .0001}, resume_step + 10)
         recorder.finish()
@@ -72,14 +72,17 @@ def test_actual_offline_sdk_segments_preserve_logical_identity(tmp_path, monkeyp
         from wandb.proto.wandb_internal_pb2 import Record
         store = DataStore()
         store.open_for_scan(str(files[0]))
-        history = []
+        history, configs = [], []
         while data := store.scan_data():
             record = Record()
             record.ParseFromString(data)
+            if record.HasField("run"):
+                configs.extend(record.run.config.update)
             if record.HasField("history"):
                 history.append({".".join(item.nested_key) if item.nested_key else item.key: json.loads(item.value_json)
                                 for item in record.history.item})
         store.close()
+        assert any(item.key == "track_id" and json.loads(item.value_json) == "published" for item in configs)
         assert any(row.get("loss") == 1.2 and row.get("optimizer_step") == segment["resumed_step"] + 10 for row in history)
         for path in Path(segment["directory"]).rglob("*"):
             if path.is_file():

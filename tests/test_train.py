@@ -32,7 +32,7 @@ def prepared(directory, value):
                                    "trajectory_group_id": split + row["trajectory_group_id"]}) + "\n" for row in rows)
         (directory / f"{split}.jsonl").write_text(content)
         hashes[split] = hashlib.sha256(content.encode()).hexdigest()
-    manifest = {"dataset_fingerprint": value["dataset_fingerprint"], "training_ready": True, "pending_gates": [],
+    manifest = {"track_id": "grouped", "dataset_fingerprint": value["dataset_fingerprint"], "training_ready": True, "pending_gates": [],
                 "usage_approval": {"approved": True, "basis": "constructed validator fixture only"},
                 "seed": 42, "target_ratios": {"train": .7, "validation": .15, "test": .15},
                 "overlap": {"example_ids": 0, "trajectory_group_ids": 0}, "split_sha256": hashes,

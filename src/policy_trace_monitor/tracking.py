@@ -16,7 +16,7 @@ METRICS = {"loss", "learning_rate", "grad_norm", "epoch", "eval_loss", "eval_run
            "evaluation_fpr", "evaluation_auroc", "evaluation_auprc", "evaluation_brier", "evaluation_ece", "evaluation_count",
            "evaluation_tn", "evaluation_fp", "evaluation_fn", "evaluation_tp", "evaluation_coverage", "evaluation_excluded_count",
            "examples_per_second", "batch_latency_p50_seconds", "batch_latency_p95_seconds", "inference_seconds"}
-CONFIG_FIELDS = {"model_revision", "prompt_fingerprint", "dataset_fingerprint", "learning_rate", "seed", "max_length",
+CONFIG_FIELDS = {"track_id", "model_revision", "prompt_fingerprint", "dataset_fingerprint", "learning_rate", "seed", "max_length",
                  "gradient_accumulation_steps", "max_steps", "run_kind", "experiment_id", "model_fingerprint",
                  "checkpoint_fingerprint", "split_fingerprint", "scoring_fingerprint", "calibration_fingerprint",
                  "selection_fingerprint", "split_name", "model_kind"}

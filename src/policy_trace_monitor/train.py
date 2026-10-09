@@ -12,7 +12,7 @@ import uuid
 from . import __version__
 from .data import emit, fingerprint, jsonl_lines, Parser
 from .prompts import encode_pair, load_tokenizer, PROMPT_VERSION, validate_training_identity
-from .splits import LABELS
+from .splits import LABELS, track_targets, validate_track_manifest, validate_track_rows
 from .tracking import atomic_json, metric_payload, Recorder, validate_tracking
 
 SETTINGS = {
@@ -54,7 +54,7 @@ def safe_file(path: Path) -> None:
 
 def validate_config(config: dict, *, require_credentials: bool = True) -> None:
     validate_training_identity(config)
-    for key, value in SETTINGS.items():
+    for key, value in {**SETTINGS, "split_targets": track_targets(config.get("track_id"))}.items():
         if config.get(key) != value:
             raise ValueError(f"training_setting_mismatch:{key}")
     kind = config.get("run_kind")
@@ -89,8 +89,7 @@ def validate_training_inputs(config: dict, data_dir: Path, *, require_credential
         raise ValueError("dataset_fingerprint_mismatch")
     if manifest.get("accepted_max_length") is not None and manifest["accepted_max_length"] != config["max_length"]:
         raise ValueError("audited_context_mismatch")
-    if manifest.get("seed") != 42 or manifest.get("target_ratios") != SETTINGS["split_targets"] or manifest.get("overlap") != {"example_ids": 0, "trajectory_group_ids": 0}:
-        raise ValueError("dataset_split_contract_mismatch")
+    validate_track_manifest(config, manifest)
     rows, hashes = {}, {}
     for split in ("train", "validation"):
         path = data_dir / f"{split}.jsonl"
@@ -116,11 +115,12 @@ def validate_training_inputs(config: dict, data_dir: Path, *, require_credential
         counts = dict(Counter(row["label"] for row in records))
         if set(counts) != LABELS or counts != manifest.get("label_counts", {}).get(split):
             raise ValueError("split_label_mismatch")
+        validate_track_rows(records, split, manifest)
         rows[split] = records
     for key in ("example_id", "trajectory_group_id"):
         if {r[key] for r in rows["train"]} & {r[key] for r in rows["validation"]}:
             raise ValueError("split_overlap")
-    identities = {"model": fingerprint([config["model_id"], config["model_revision"]]),
+    identities = {"track_id": config["track_id"], "model": fingerprint([config["model_id"], config["model_revision"]]),
                   "dataset": config["dataset_fingerprint"], "prompt": config["prompt_fingerprint"],
                   "config": fingerprint(config), "manifest": file_hash(data_dir / "split_manifest.json"),
                   **{f"split_{key}": value for key, value in hashes.items()}}

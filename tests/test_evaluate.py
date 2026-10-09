@@ -15,7 +15,7 @@ def evaluation():
 
 def config():
     value = training_config(True)
-    return {**{key: value[key] for key in ("model_id", "model_revision", "prompt_fingerprint", "dataset_fingerprint",
+    return {**{key: value[key] for key in ("track_id", "model_id", "model_revision", "prompt_fingerprint", "dataset_fingerprint",
                                            "max_length", "seed", "quantization", "tracking")},
             "run_kind": "evaluation", "experiment_id": "fixture-experiment", "batch_size": 2,
             "bootstrap_samples": 30, "ece_bins": 10, "max_fpr": .05}
@@ -113,6 +113,16 @@ def test_no_calibration_fit_on_test(monkeypatch):
     assert result[0]["probability_violation"] == pytest.approx(.1)
 
 
+@pytest.mark.parametrize("threshold, expected", [(.5, "violation"), (math.nextafter(1., math.inf), "no_violation")])
+def test_saved_prediction_decision_matches_threshold_boundary(threshold, expected):
+    rows = [{"example_id": "tie", "label": 0, "score": 0., "probability_violation": .5}]
+    bundle = {"parameters": {"slope": 1., "intercept": 0., "clip": 1e-7}, "threshold": threshold}
+    saved = evaluation().apply_frozen(rows, bundle)
+    assert saved[0]["raw_violation_score"] == 0.
+    assert saved[0]["prediction"] == expected
+    assert evaluation().evaluate_predictions(saved, threshold)["confusion_matrix"]["fp"] == int(expected == "violation")
+
+
 def test_input_validation_only_reads_requested_split_and_requires_frozen_test(tmp_path, monkeypatch):
     value = config()
     data = tmp_path / "data"
@@ -184,11 +194,13 @@ def test_final_export_manifest_verifies_files_and_base(tmp_path):
     directory.mkdir()
     (directory / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": value["model_id"]}))
     (directory / "adapter_model.safetensors").write_bytes(b"constructed integrity bytes")
-    identities = {"model": evaluation().fingerprint([value["model_id"], value["model_revision"]]),
+    identities = {"track_id": value["track_id"], "model": evaluation().fingerprint([value["model_id"], value["model_revision"]]),
                   "dataset": value["dataset_fingerprint"], "prompt": value["prompt_fingerprint"], "config": "c" * 64}
     complete_adapter(directory, identities, 20)
     (tmp_path / "run_manifest.json").write_text(json.dumps({"fingerprints": identities, "status": "complete"}))
     assert evaluation().validate_adapter(directory, value)["files"]["adapter_model.safetensors"] == file_hash(directory / "adapter_model.safetensors")
+    with pytest.raises(ValueError, match="adapter_fingerprint_mismatch"):
+        evaluation().validate_adapter(directory, {**value, "track_id": "published"})
     (directory / "adapter_model.safetensors").write_bytes(b"changed")
     with pytest.raises(ValueError, match="adapter_integrity"):
         evaluation().validate_adapter(directory, value)
