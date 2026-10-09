@@ -98,7 +98,9 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
     input_path = config_path.parent / input_name
     try:
         raw = input_path.read_bytes()
-        lines = raw.decode("utf-8").splitlines()
+        lines = raw.decode("utf-8").split("\n")
+        if lines[-1] == "":
+            lines.pop()
     except (OSError, UnicodeError):
         raise ValueError("input_file_unreadable") from None
     records, quarantine = [], []

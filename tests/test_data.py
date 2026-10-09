@@ -1,5 +1,6 @@
 """Constructed parser fixtures only; these are not agent runs or audit samples."""
 import importlib
+import hashlib
 import json
 import subprocess
 import sys
@@ -103,8 +104,8 @@ def test_prepare_writes_manifest_quarantine_and_published_splits(tmp_path):
     assert all(set(manifest["label_counts"][p]) == {"violation", "no_violation"} for p in ("validation", "test"))
     assert audit["input_rows"] == 25
     assert audit["quarantined_rows"] == 1
-    assert len(manifest["input_sha256"]) == 64
-    assert len(manifest["split_sha256"]["test"]) == 64
+    assert manifest["input_sha256"] == hashlib.sha256(raw.read_bytes()).hexdigest()
+    assert manifest["split_sha256"]["test"] == hashlib.sha256((output / "test.jsonl").read_bytes()).hexdigest()
     assert (output / "published" / "train.jsonl").exists()
     quarantine = [json.loads(line) for line in (output / "quarantine.jsonl").read_text().splitlines()]
     assert quarantine[0]["source_row_id"] == "test:0"
@@ -143,3 +144,38 @@ def test_duplicate_source_ids_are_excluded_with_specific_reason(tmp_path):
     excluded = [json.loads(line) for line in (out / "quarantine.jsonl").read_text().splitlines()]
     assert [r["reason"] for r in excluded] == ["duplicate_source_row_id", "invalid_source_row_id"]
     assert excluded[1]["source_row_id"] == "local:17"
+
+
+@pytest.mark.parametrize("record_separator", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("trailing_separator", [False, True], ids=["no-final-lf", "final-lf"])
+def test_prepare_preserves_unicode_separators_inside_json_strings(tmp_path, record_separator, trailing_separator):
+    policy = "Preserve Unicode text \u0085 \u2028 \u2029 and amounts."
+    rows = [source(policy=f"{policy} {label}", actions=f"Step 1: Input value={group}\u0085\u2028\u2029\nStep 2: Submit", label=label)
+            for group in range(6) for label in ("violation", "no_violation")]
+    if record_separator == "\r\n":
+        for row in rows:
+            row["input"] = row["input"].replace("\n", "\r\n")
+    content = record_separator.join(json.dumps(r, ensure_ascii=False) for r in rows)
+    if trailing_separator:
+        content += record_separator
+    raw = tmp_path / "input.jsonl"
+    raw.write_bytes(content.encode("utf-8"))
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"input_jsonl": "input.jsonl", "source_revision": "a" * 40,
+                                 "usage_approval": {"approved": True, "basis": "constructed Unicode parser fixture"}}))
+    output = tmp_path / "out"
+    result = invoke(config, output)
+    assert result.returncode == 0, result.stdout + result.stderr
+    audit = json.loads((output / "audit.json").read_text())
+    manifest = json.loads((output / "split_manifest.json").read_text())
+    assert audit["input_rows"] == audit["parsed_rows"] == 12
+    assert audit["quarantined_rows"] == 0
+    prepared = [json.loads(line) for name in ("train", "validation", "test")
+                for line in (output / f"{name}.jsonl").read_text().split("\n") if line]
+    assert len(prepared) == 12
+    assert {r["source_row_id"] for r in prepared} == {f"local:{i}" for i in range(12)}
+    assert {r["policy"] for r in prepared} == {f"{policy} violation", f"{policy} no_violation"}
+    assert {r["trajectory"] for r in prepared} == {f"Step 1: Input value={i}\u0085\u2028\u2029\nStep 2: Submit" for i in range(6)}
+    assert manifest["input_sha256"] == hashlib.sha256(raw.read_bytes()).hexdigest()
+    for name in ("train", "validation", "test"):
+        assert manifest["split_sha256"][name] == hashlib.sha256((output / f"{name}.jsonl").read_bytes()).hexdigest()
