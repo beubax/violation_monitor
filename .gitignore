@@ -1,0 +1,15 @@
+.superpowers/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+dist/
+*.egg-info/
+.env
+.env.*
+credentials*
+secrets*
+artifacts/
+data/
+checkpoints/
+wandb/
