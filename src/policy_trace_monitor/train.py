@@ -161,6 +161,17 @@ def complete_checkpoint(checkpoint_dir: Path, fingerprints: dict[str, str], step
     validate_resume(checkpoint_dir, fingerprints)
 
 
+def complete_adapter(directory: Path, fingerprints: dict[str, str], step: int) -> None:
+    files = {}
+    for path in directory.iterdir():
+        safe_file(path)
+        if path.name != "adapter_manifest.json":
+            files[path.name] = file_hash(path)
+    if not {"adapter_config.json", "adapter_model.safetensors"} <= files.keys() or type(step) is not int or step <= 0:
+        raise ValueError("final_adapter_incomplete")
+    atomic_json(directory / "adapter_manifest.json", {"global_step": step, "fingerprints": fingerprints, "files": files})
+
+
 def complete_checkpoints(output_dir: Path, fingerprints: dict) -> list[Path]:
     completed = []
     for directory in output_dir.glob("checkpoint-*"):
@@ -339,6 +350,7 @@ def run_training(config: dict, data_dir: Path, output_dir: Path, resume_from: Pa
             final = output_dir / "final_adapter"
             trainer.save_model(str(final))
             tokenizer.save_pretrained(str(final))
+            complete_adapter(final, identities, step)
             result["adapter_path"] = str(final)
         elapsed = time.monotonic() - started
         segment_metrics = {**train_result.metrics, "gpu_peak_allocated_bytes": torch.cuda.max_memory_allocated(),

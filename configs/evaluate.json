@@ -1,0 +1,18 @@
+{
+  "model_id": "Qwen/Qwen3-4B-Instruct-2507",
+  "model_revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+  "dataset_fingerprint": null,
+  "prompt_fingerprint": "e41df8eb1c10be580cab5040d82a7d01e286e2b63c34a0893194c7112e383806",
+  "max_length": 2048,
+  "seed": 42,
+  "quantization": {"load_in_4bit": true, "bnb_4bit_quant_type": "nf4", "bnb_4bit_use_double_quant": true, "bnb_4bit_compute_dtype": "bfloat16"},
+  "run_kind": "evaluation",
+  "experiment_id": null,
+  "batch_size": 8,
+  "bootstrap_samples": 1000,
+  "ece_bins": 10,
+  "max_fpr": 0.05,
+  "model_selection_approved": false,
+  "frozen_selection": null,
+  "tracking": {"mode": "offline", "project": "trace-examiner-local", "entity": null, "run_id": null, "private_project_approved": false}
+}

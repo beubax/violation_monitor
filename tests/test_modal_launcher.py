@@ -11,6 +11,88 @@ from test_job_bundle import launcher, ROOT
 from test_train import checkpoint, config, prepared
 
 
+def test_evaluation_upload_scope_ignores_other_splits_and_gold(tmp_path):
+    from test_evaluate import config as eval_config
+    value = eval_config()
+    data = tmp_path / "data"
+    prepared(data, value)
+    (data / "train.jsonl").unlink()
+    (data / "test.jsonl").symlink_to(tmp_path / "never-open")
+    (data / "custom-gold.json").write_text("NEVER_UPLOAD")
+    files = launcher().evaluation_upload_files(value, data, "validation", True)
+    assert [p.name for p in files] == ["validation.jsonl", "split_manifest.json"]
+    with pytest.raises(ValueError, match="approval"):
+        launcher().evaluation_upload_files(value, data, "validation", False)
+
+
+def test_evaluation_attempt_bounds_starts_reuses_verified_result_and_refuses_partial(tmp_path):
+    from test_evaluate import config as eval_config
+    from policy_trace_monitor.evaluate import validate_evaluation_inputs
+    from policy_trace_monitor.train import file_hash
+    module = launcher()
+    value = eval_config()
+    value["tracking"]["run_id"] = "eval-fixture"
+    data, output, control = tmp_path / "data", tmp_path / "runs/eval-fixture", tmp_path / "control/eval-fixture.json"
+    prepared(data, value)
+    commits = []
+    assert module.prepare_evaluation_attempt(value, data, "validation", output, control, 3, lambda: commits.append(1))["starts"] == 1
+    assert not output.exists() and commits == [1]
+    output.mkdir(parents=True)
+    (output / "partial.json").write_text("private partial")
+    with pytest.raises(ValueError, match="nonempty"):
+        module.prepare_evaluation_attempt(value, data, "validation", output, control, 3, lambda: commits.append(1))
+    (output / "partial.json").unlink()
+    _, identities, _, _ = validate_evaluation_inputs(value, data, "validation")
+    result = {"status": "complete", "run_id": "eval-fixture", "report_path": str(output / "report.json"),
+              "predictions_path": str(output / "predictions.json"), "calibration_path": str(output / "calibration.json"), "output_dir": str(output)}
+    for name in ("report.json", "predictions.json", "calibration.json", "coverage.json", "resolved_config.json"):
+        (output / name).write_text("{}")
+    (output / "run_manifest.json").write_text(json.dumps({"status": "complete", "run_id": "eval-fixture", "fingerprints": identities,
+        "result": result, "files": {name: file_hash(output / name) for name in ("report.json", "predictions.json", "calibration.json", "coverage.json", "resolved_config.json")}}))
+    assert module.prepare_evaluation_attempt(value, data, "validation", output, control, 3, lambda: pytest.fail("completed commit"))["result"] == result
+    (output / "predictions.json").write_text("altered")
+    with pytest.raises(ValueError, match="integrity"):
+        module.prepare_evaluation_attempt(value, data, "validation", output, control, 3, lambda: None)
+
+
+@pytest.mark.parametrize("path", ["../x", "/runs/x", "runs/x/../adapter", "runs/.secret", "runs/x\\calibration.json"])
+def test_checkpoint_relative_paths_are_safe(path, tmp_path):
+    with pytest.raises(ValueError, match="unsafe"):
+        launcher().checkpoint_path(tmp_path, path)
+
+
+def test_evaluation_preflight_is_local_and_requires_separate_scope_approval(tmp_path, monkeypatch, capsys):
+    from test_evaluate import config as eval_config
+    value = eval_config()
+    data = tmp_path / "data"
+    prepared(data, value)
+    (data / "train.jsonl").unlink()
+    launch_file, config_file = tmp_path / "launch.json", tmp_path / "evaluation.json"
+    launch_file.write_text(json.dumps(approved()))
+    config_file.write_text(json.dumps(value))
+    args = ["preflight", "--mode", "evaluate", "--split", "validation", "--launch-config", str(launch_file),
+            "--config-path", str(config_file), "--data-dir", str(data), "--data-subdir", "eval/validation",
+            "--run-id", "eval-fixture", "--launch-approved"]
+    monkeypatch.setitem(sys.modules, "modal", None)
+    assert launcher().main(args) == 1
+    assert "evaluation_input_approval" in capsys.readouterr().out
+    assert launcher().main([*args, "--evaluation-input-approved"]) == 0
+    assert "remote_unverified" in capsys.readouterr().out
+
+
+def test_evaluation_start_budget_exhausts_without_populating_output(tmp_path):
+    from test_evaluate import config as eval_config
+    value = eval_config()
+    value["tracking"]["run_id"] = "bounded-eval"
+    data, output, control = tmp_path / "data", tmp_path / "runs/bounded-eval", tmp_path / "control/bounded-eval.json"
+    prepared(data, value)
+    for start in (1, 2, 3):
+        assert launcher().prepare_evaluation_attempt(value, data, "validation", output, control, 3, lambda: None)["starts"] == start
+    with pytest.raises(ValueError, match="start_budget"):
+        launcher().prepare_evaluation_attempt(value, data, "validation", output, control, 3, lambda: None)
+    assert not output.exists()
+
+
 def approved():
     value = json.loads((ROOT / "configs/modal.json").read_text())
     value.update(launch_approved=True, resources_approved=True, data_approved=True,

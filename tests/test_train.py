@@ -208,6 +208,22 @@ def test_checkpoint_marker_created_after_files_and_persisted(tmp_path):
     assert module.latest_complete_checkpoint(tmp_path, identities) == ckpt
 
 
+def test_final_adapter_marker_hashes_saved_export_without_optimizer_claims(tmp_path):
+    module = training()
+    directory = tmp_path / "final_adapter"
+    directory.mkdir()
+    files = {"adapter_model.safetensors": b"constructed integrity fixture", "adapter_config.json": b"{}",
+             "tokenizer_config.json": b"{}"}
+    for name, content in files.items():
+        (directory / name).write_bytes(content)
+    identities = {"model": "a" * 64, "config": "b" * 64}
+    module.complete_adapter(directory, identities, 20)
+    marker = module.read_json(directory / "adapter_manifest.json")
+    assert marker == {"global_step": 20, "fingerprints": identities,
+                      "files": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()}}
+    assert "optimizer.pt" not in marker["files"]
+
+
 def test_resume_rejects_older_checkpoint_and_recovers_newest_after_observed_progress(tmp_path):
     module = training()
     identities = {"dataset": "a" * 64}

@@ -11,9 +11,15 @@ from .data import write_json
 
 METRICS = {"loss", "learning_rate", "grad_norm", "epoch", "eval_loss", "eval_runtime", "eval_samples_per_second",
            "eval_steps_per_second", "train_loss", "train_runtime", "train_samples_per_second", "train_steps_per_second",
-           "gpu_peak_allocated_bytes", "gpu_peak_reserved_bytes", "segment_optimizer_steps_per_second"}
+           "gpu_peak_allocated_bytes", "gpu_peak_reserved_bytes", "segment_optimizer_steps_per_second",
+           "evaluation_accuracy", "evaluation_macro_f1", "evaluation_violation_precision", "evaluation_violation_recall",
+           "evaluation_fpr", "evaluation_auroc", "evaluation_auprc", "evaluation_brier", "evaluation_ece", "evaluation_count",
+           "evaluation_tn", "evaluation_fp", "evaluation_fn", "evaluation_tp", "evaluation_coverage", "evaluation_excluded_count",
+           "examples_per_second", "batch_latency_p50_seconds", "batch_latency_p95_seconds", "inference_seconds"}
 CONFIG_FIELDS = {"model_revision", "prompt_fingerprint", "dataset_fingerprint", "learning_rate", "seed", "max_length",
-                 "gradient_accumulation_steps", "max_steps", "run_kind"}
+                 "gradient_accumulation_steps", "max_steps", "run_kind", "experiment_id", "model_fingerprint",
+                 "checkpoint_fingerprint", "split_fingerprint", "scoring_fingerprint", "calibration_fingerprint",
+                 "selection_fingerprint", "split_name", "model_kind"}
 SDK_WAIT_SECONDS = 15
 
 

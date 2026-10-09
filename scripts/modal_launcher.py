@@ -15,7 +15,7 @@ import tempfile
 from policy_trace_monitor import __version__
 from policy_trace_monitor.data import emit
 from policy_trace_monitor.tracking import atomic_json
-from policy_trace_monitor.train import (latest_complete_checkpoint, read_json, safe_file,
+from policy_trace_monitor.train import (file_hash, latest_complete_checkpoint, read_json, safe_file,
     validate_output, validate_training_inputs)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +87,8 @@ def stage_bundle(project_dir: Path, output_dir: Path) -> dict:
     if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
         raise ValueError("nonempty_bundle_output")
     names = [Path(name) for name in ("pyproject.toml", "uv.lock", "configs/train.json", "configs/smoke.json", "scripts/modal_launcher.py")]
+    if (project_dir / "configs/evaluate.json").exists():
+        names.append(Path("configs/evaluate.json"))
     source = project_dir / "src/policy_trace_monitor"
     safe_output(source)
     if not source.is_dir():
@@ -113,6 +115,77 @@ def training_upload_files(config: dict, data_dir: Path, approved: bool, *, requi
         raise ValueError("separate_data_upload_approval_required")
     validate_training_inputs(config, data_dir, require_credentials=require_credentials)
     return [data_dir / name for name in ("train.jsonl", "validation.jsonl", "split_manifest.json")]
+
+
+def checkpoint_path(root: Path, relative: str | None) -> Path | None:
+    if relative is None:
+        return None
+    if not isinstance(relative, str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*(?:\.[A-Za-z0-9_-]+)?", relative):
+        raise ValueError("unsafe_checkpoint_relative_path")
+    path = root / relative
+    safe_output(path)
+    return path
+
+
+def evaluation_upload_files(config: dict, data_dir: Path, split: str, approved: bool, adapter=None,
+                            calibration=None, *, require_credentials=True) -> list[Path]:
+    if approved is not True:
+        raise ValueError("separate_evaluation_input_approval_required")
+    from policy_trace_monitor.evaluate import validate_evaluation_inputs
+    validate_evaluation_inputs(config, data_dir, split, adapter, calibration, require_credentials=require_credentials)
+    return [data_dir / f"{split}.jsonl", data_dir / "split_manifest.json"]
+
+
+def prepare_evaluation_attempt(config: dict, data_dir: Path, split: str, output_dir: Path, control: Path,
+                               max_starts: int, persist, adapter=None, calibration=None) -> dict:
+    from policy_trace_monitor.evaluate import validate_evaluation_inputs
+    _, identities, _, _ = validate_evaluation_inputs(config, data_dir, split, adapter, calibration)
+    safe_output(output_dir)
+    safe_output(control)
+    if output_dir.exists() and any(path.is_symlink() for path in output_dir.rglob("*")):
+        raise ValueError("unsafe_run_symlink")
+    run_id = config["tracking"].get("run_id")
+    safe_subdir(run_id)
+    if "/" in run_id or control.resolve().is_relative_to(output_dir.resolve()):
+        raise ValueError("unsafe_run_control_path")
+    if type(max_starts) is not int or not 1 <= max_starts <= 3:
+        raise ValueError("invalid_start_budget")
+    if (output_dir / "run_manifest.json").exists():
+        safe_file(output_dir / "run_manifest.json")
+        manifest = read_json(output_dir / "run_manifest.json")
+        if manifest.get("fingerprints") != identities or manifest.get("run_id") != run_id:
+            raise ValueError("run_manifest_fingerprint_mismatch")
+        if manifest.get("status") == "complete":
+            files = manifest.get("files", {})
+            expected = {"report.json", "predictions.json", "calibration.json", "coverage.json", "resolved_config.json"}
+            if not isinstance(files, dict) or set(files) != expected:
+                raise ValueError("evaluation_result_integrity_required")
+            for name, digest in files.items():
+                safe_file(output_dir / name)
+                if file_hash(output_dir / name) != digest:
+                    raise ValueError("evaluation_result_integrity_mismatch")
+            result = manifest.get("result", {})
+            if (not isinstance(result, dict) or result.get("status") != "complete" or result.get("run_id") != run_id
+                    or result.get("output_dir") != str(output_dir)
+                    or any(result.get(key) != str(output_dir / filename) for key, filename in
+                           (("report_path", "report.json"), ("predictions_path", "predictions.json"), ("calibration_path", "calibration.json")))):
+                raise ValueError("completed_result_invalid")
+            return {"result": result}
+    # No resumable evaluation state is claimed; preserve partial private artifacts.
+    validate_output(output_dir)
+    ledger = {"run_id": run_id, "fingerprints": identities, "starts": 0}
+    if control.exists():
+        safe_file(control)
+        ledger = read_json(control)
+        if ledger.get("run_id") != run_id or ledger.get("fingerprints") != identities:
+            raise ValueError("start_ledger_fingerprint_mismatch")
+    if type(ledger.get("starts")) is not int or not 0 <= ledger["starts"] < max_starts:
+        raise ValueError("start_budget_exhausted")
+    ledger["starts"] += 1
+    control.parent.mkdir(parents=True, exist_ok=True)
+    atomic_json(control, ledger)
+    persist()
+    return {"starts": ledger["starts"]}
 
 
 def prepare_training_attempt(config: dict, data_dir: Path, output_dir: Path, control: Path,
@@ -198,18 +271,29 @@ def remote_job(mode: str, config: dict, launch: dict, data_subdir: str, run_id: 
             attempt = prepare_training_attempt(config, data_dir, output_dir, control, launch["max_starts"], checkpoint_volume.commit)
             if "result" in attempt:
                 return attempt["result"]
+        elif mode == "evaluate":
+            if stop_after_checkpoint is not None:
+                raise ValueError("evaluation_cannot_stop_training_checkpoint")
+            adapter = checkpoint_path(Path("/checkpoints"), adapter)
+            calibration = checkpoint_path(Path("/checkpoints"), calibration)
+            attempt = prepare_evaluation_attempt(config, data_dir, split, output_dir, control, launch["max_starts"],
+                                                 checkpoint_volume.commit, adapter, calibration)
+            if "result" in attempt:
+                return attempt["result"]
         else:
-            # Task 5 supplies the ordinary backend; no substitute evaluator exists.
-            from policy_trace_monitor.evaluate import run_evaluation
-            raise ValueError("evaluation_launcher_pending_backend_validation")
+            raise ValueError("invalid_job_mode")
         from policy_trace_monitor.train import run_training
         runtime = remote_runtime_preflight()
         atomic_json(control.parent / f"{run_id}-runtime-{attempt['starts']}.json", runtime)
         checkpoint_volume.commit()
         download_public_model(config, Path("/checkpoints/hf-cache"), checkpoint_volume.commit)
-        result = run_training(config, data_dir, output_dir, attempt["resume_from"], persist=checkpoint_volume.commit,
-                              stop_after_checkpoint=stop_after_checkpoint)
-        runtime["model_loading"] = "verified_by_actual_training_backend"
+        if mode == "train":
+            result = run_training(config, data_dir, output_dir, attempt["resume_from"], persist=checkpoint_volume.commit,
+                                  stop_after_checkpoint=stop_after_checkpoint)
+        else:
+            from policy_trace_monitor.evaluate import run_evaluation
+            result = run_evaluation(config, data_dir, split, output_dir, adapter, calibration, persist=checkpoint_volume.commit)
+        runtime["model_loading"] = "verified_by_actual_" + ("training" if mode == "train" else "evaluation") + "_backend"
         atomic_json(control.parent / f"{run_id}-runtime-{attempt['starts']}.json", runtime)
         checkpoint_volume.commit()
         return result
@@ -241,9 +325,9 @@ def create_app(launch: dict, bundle: Path):
     @app.function(image=image, gpu=launch["gpu"], cpu=launch["cpu"], memory=launch["memory_mb"],
                   timeout=launch["timeout"], startup_timeout=launch["startup_timeout"], retries=0,
                   volumes=volumes, secrets=secrets, max_containers=1, serialized=True, include_source=False)
-    def job(mode, config, launch, data_subdir, run_id, stop_after_checkpoint=None):
+    def job(mode, config, launch, data_subdir, run_id, stop_after_checkpoint=None, split=None, adapter=None, calibration=None):
         from scripts.modal_launcher import remote_job
-        return remote_job(mode, config, launch, data_subdir, run_id, volumes["/checkpoints"], stop_after_checkpoint)
+        return remote_job(mode, config, launch, data_subdir, run_id, volumes["/checkpoints"], stop_after_checkpoint, split, adapter, calibration)
 
     return app, job, volumes
 
@@ -270,10 +354,15 @@ def main(argv=None) -> int:
         child.add_argument("--data-subdir", required=True)
         child.add_argument("--run-id", required=True)
         child.add_argument("--launch-approved", action="store_true")
+        child.add_argument("--mode", choices=["train", "evaluate"], default="train")
+        child.add_argument("--split", choices=["validation", "test"])
+        child.add_argument("--evaluation-input-approved", action="store_true")
+        child.add_argument("--checkpoint-dir", type=Path, help="Local mirror of checkpoint Volume for evaluation validation")
+        child.add_argument("--adapter", help="Checkpoint-Volume-relative adapter directory")
+        child.add_argument("--calibration", help="Checkpoint-Volume-relative frozen calibration file")
         if command == "upload":
             child.add_argument("--data-upload-approved", action="store_true")
         if command == "launch":
-            child.add_argument("--mode", choices=["train", "evaluate"], default="train")
             child.add_argument("--stop-after-checkpoint", type=int)
             child.add_argument("--receipt", type=Path, required=True)
     result = commands.add_parser("result", help="Read one saved detached call; no launch", allow_abbrev=False)
@@ -309,10 +398,22 @@ def main(argv=None) -> int:
             raise ValueError("unsafe_run_id")
         safe_file(args.config_path)
         config = copy.deepcopy(read_json(args.config_path))
-        if args.command == "launch" and args.mode == "evaluate":
-            raise ValueError("evaluation_launcher_pending_backend_validation")
         config["tracking"]["run_id"] = args.run_id
-        validate_training_inputs(config, args.data_dir, require_credentials=False)
+        adapter = calibration = None
+        if args.mode == "evaluate":
+            if not args.evaluation_input_approved:
+                raise ValueError("separate_evaluation_input_approval_required")
+            if (args.adapter or args.calibration) and args.checkpoint_dir is None:
+                raise ValueError("local_checkpoint_mirror_required")
+            if args.checkpoint_dir is not None:
+                adapter = checkpoint_path(args.checkpoint_dir, args.adapter)
+                calibration = checkpoint_path(args.checkpoint_dir, args.calibration)
+            from policy_trace_monitor.evaluate import validate_evaluation_inputs
+            validate_evaluation_inputs(config, args.data_dir, args.split, adapter, calibration, require_credentials=False)
+        else:
+            if args.split or args.adapter or args.calibration or args.checkpoint_dir or args.evaluation_input_approved:
+                raise ValueError("evaluation_flags_require_evaluate_mode")
+            validate_training_inputs(config, args.data_dir, require_credentials=False)
         if config["tracking"]["mode"] == "online" and not launch["wandb_secret"]:
             raise ValueError("approved_online_secret_required")
         if config["tracking"]["mode"] != "online" and launch["wandb_secret"]:
@@ -323,7 +424,13 @@ def main(argv=None) -> int:
                   "potential_charge_usd": launch["potential_charge_usd"], "remaining_envelope_usd": launch["remaining_envelope_usd"]})
             return 0
         if args.command == "upload":
-            files = training_upload_files(config, args.data_dir, args.data_upload_approved, require_credentials=False)
+            if args.mode == "evaluate":
+                if not args.data_upload_approved:
+                    raise ValueError("separate_data_upload_approval_required")
+                files = evaluation_upload_files(config, args.data_dir, args.split, args.evaluation_input_approved,
+                                                adapter, calibration, require_credentials=False)
+            else:
+                files = training_upload_files(config, args.data_dir, args.data_upload_approved, require_credentials=False)
             os.environ["MODAL_PROFILE"] = launch["profile"]
             import modal
             from modal.config import _set_profile
@@ -338,6 +445,8 @@ def main(argv=None) -> int:
         if args.receipt.exists():
             raise ValueError("existing_receipt_will_not_be_overwritten")
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
+        if args.mode == "evaluate" and args.stop_after_checkpoint is not None:
+            raise ValueError("evaluation_cannot_stop_training_checkpoint")
         if args.stop_after_checkpoint is not None and (args.stop_after_checkpoint <= 0 or
             args.stop_after_checkpoint % config["save_steps"] or args.stop_after_checkpoint >= config["max_steps"]):
             raise ValueError("stop_requires_intermediate_checkpoint_step")
@@ -349,7 +458,8 @@ def main(argv=None) -> int:
                 receipt = {"app_id": app.app_id, "call_id": None, "run_id": args.run_id,
                            "profile": launch["profile"], "environment": launch["environment"], "account": launch["account"]}
                 atomic_json(args.receipt, receipt)
-                call = job.spawn(args.mode, config, launch, args.data_subdir, args.run_id, args.stop_after_checkpoint)
+                call = job.spawn(args.mode, config, launch, args.data_subdir, args.run_id, args.stop_after_checkpoint,
+                                 args.split, args.adapter, args.calibration)
                 receipt["call_id"] = call.object_id
                 atomic_json(args.receipt, receipt)
             emit({"status": "submitted", "app_id": receipt["app_id"], "call_id": receipt["call_id"], "receipt": str(args.receipt)})

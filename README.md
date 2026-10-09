@@ -88,7 +88,28 @@ uv run --extra cloud python scripts/modal_launcher.py
 uv run --extra cloud python scripts/modal_launcher.py --help
 ```
 
-Launch uses `python scripts/modal_launcher.py launch` with explicit approvals and resolved existing account/profile/environment/Volumes/budget, rather than the earlier `modal run ...::main` proposal. Data upload requires a separate flag and includes only train, validation and manifest. The image uses the pinned official CUDA base, an explicit Python 3.12 interpreter and frozen training/CUDA/scoring/cloud dependencies. Public pinned weights are downloaded only inside the approved bounded remote job to a private committed cache, before local-only loaders run. No image/cloud/GPU verification has been performed. Evaluation launch remains guarded until its real backend and scoped validation exist.
+Launch uses `python scripts/modal_launcher.py launch` with explicit approvals and resolved existing account/profile/environment/Volumes/budget, rather than the earlier `modal run ...::main` proposal. Training data upload requires a separate flag and includes only train, validation and manifest. Evaluation has a separately approved input scope containing manifest plus exactly the requested validation or test file. The image uses the pinned official CUDA base, an explicit Python 3.12 interpreter and frozen training/CUDA/scoring/cloud dependencies. Public pinned weights are downloaded only inside the approved bounded remote job to a private committed cache, before local-only loaders run. No image/cloud/GPU verification has been performed.
+
+## Batch evaluation and frozen selection
+
+`run_evaluation(config, data_dir, split, output_dir, adapter=None, calibration=None, *, persist=None)` uses the actual pinned NF4 model and shared tokenizer/scorer. The baseline applies the same base preparation/casts as training without constructing LoRA weights; a selected adapter loads through PEFT only after base/prompt/data fingerprints, training run identity and every saved file hash verify. Completed resumable checkpoints and new final exports (`final_adapter/adapter_manifest.json`) are supported. An older final export without an integrity marker is refused.
+
+Copy `configs/evaluate.json` privately and resolve the approved dataset fingerprint, experiment ID and tracking settings. Default unresolved identity prevents execution. `validate_evaluation_inputs(..., *, require_credentials=True)` reads only the manifest and requested split; the launcher's local preflight internally checks online configuration without requiring the submitting machine's key. A named existing Secret is still mandatory, and actual remote evaluation/Recorder requires its injected key.
+
+Validation fitting partitions trajectory groups into calibration and threshold subsets, each containing both classes when feasible. If group structure prevents this, the saved selection explicitly records shared validation and its small-sample limitation. The threshold maximizes empirical violation recall subject to FPR <=5%, using `probability >= threshold`, then lower FPR and higher threshold as deterministic ties. The all-negative endpoint is `nextafter(1, +infinity)`, so a probability exactly 1 never makes the feasible set empty. The operating point is a validation reporting target, not a population or production guarantee. Calibration and threshold fitting never use test rows.
+
+Frozen test requires explicit `model_selection_approved: true`, a `frozen_selection` object with the approved validation `calibration_sha256` and `selection_identity`, and `--calibration` pointing to that completed validation run's `calibration.json`. The validator checks its run manifest, file hash, model/adapter/prompt/data/scoring/validation/config identities before opening test rows. Baseline and adapter each require their own validation bundle. Test results are written to a separate new run; do not repeatedly use them during tuning. Custom gold is outside this upload/evaluation interface.
+
+Private artifacts include predictions joined by example ID, excluded IDs/reasons, domain/token-length slices, config/selection identities, accuracy/macro-F1/precision/recall/confusion, AUROC/AUPRC, Brier/ECE, and trajectory-cluster percentile intervals with seed/sample/defined-replicate counts. Undefined values are JSON null. Majority is selected from the manifest's training counts, with no-violation winning ties; always-violation is also reported. Both calibrated and raw operating points/metrics are retained. W&B receives only allowlisted scalar aggregates and fingerprints in a separate run grouped by experiment ID; no predictions, traces, slice labels or tables are uploaded.
+
+Inference records actual measured batch p50/p95 latency, examples/second and CUDA peak memory. The existing scorer executes two serial teacher-forced forwards per example; `batch_size` groups the measured calls and is not vectorized model batching. Length slices and private coverage expose the representative population. Provider billable runtime remains null until billing evidence exists. No fixture timing is an experiment result.
+
+```bash
+TRACE_EXAMINER_TOKENIZER_TESTS=1 uv run --extra training --extra scoring --extra cloud pytest tests/test_evaluate.py -q -rs
+python -m policy_trace_monitor.evaluate --config APPROVED_EVAL_CONFIG --data-dir APPROVED_VALIDATION --split validation --output-dir NEW_RUN
+```
+
+The latter requires separate real GPU/model authorization and locally cached pinned weights. The opt-in actual evaluation test also requires `TRACE_EXAMINER_EVALUATION_GPU_TESTS=1` and private `TRACE_EXAMINER_EVAL_CONFIG`, `TRACE_EXAMINER_EVAL_DATA`, `TRACE_EXAMINER_EVAL_OUTPUT` paths. It remains explicitly skipped locally. See the runbook for approved remote flags and persistence/restart rules.
 
 ## First-version deliverables
 
