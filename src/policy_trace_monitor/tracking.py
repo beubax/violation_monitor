@@ -23,13 +23,13 @@ def atomic_json(path: Path, value) -> None:
     temporary.replace(path)
 
 
-def validate_tracking(settings: dict) -> None:
+def validate_tracking(settings: dict, *, require_credentials: bool = True) -> None:
     if not isinstance(settings, dict) or settings.get("mode") not in ("disabled", "offline", "online"):
         raise ValueError("explicit_tracking_mode_required")
     if settings["mode"] == "online":
         if not settings.get("project") or not settings.get("entity") or settings.get("private_project_approved") is not True:
             raise ValueError("online_tracking_private_project_approval_required")
-        if not os.environ.get("WANDB_API_KEY"):
+        if require_credentials and not os.environ.get("WANDB_API_KEY"):
             raise ValueError("online_tracking_credentials_required")
 
 

@@ -225,3 +225,63 @@ def test_result_recognizes_pinned_sdk_pending_exception(tmp_path, monkeypatch, c
     monkeypatch.setattr(modal.FunctionCall, "from_id", lambda identity: Pending())
     assert launcher().main(["result", "--receipt", str(receipt)]) == 0
     assert 'status: "pending"' in capsys.readouterr().out
+
+
+def test_launch_resolves_only_its_generated_temporary_bundle(tmp_path, monkeypatch, capsys):
+    module = launcher()
+    value = config(True)
+    data = tmp_path / "data"
+    prepared(data, value)
+    settings, training_config = tmp_path / "launch.json", tmp_path / "train.json"
+    settings.write_text(json.dumps(approved()))
+    training_config.write_text(json.dumps(value))
+    temporary_root = tmp_path / "temporary-root"
+    temporary_root.mkdir()
+    alias = tmp_path / "symlink-temporary-root"
+    alias.symlink_to(temporary_root, target_is_directory=True)
+    original_temporary_directory = module.tempfile.TemporaryDirectory
+    monkeypatch.setattr(module.tempfile, "TemporaryDirectory",
+                        lambda prefix: original_temporary_directory(prefix=prefix, dir=alias))
+    staged = []
+    def stop_before_cloud(launch, bundle):
+        staged.append(bundle)
+        assert (bundle / "uv.lock").is_file()
+        assert bundle == bundle.resolve()
+        raise ValueError("local_stop_before_cloud")
+    monkeypatch.setattr(module, "create_app", stop_before_cloud)
+    assert module.main(["launch", "--launch-config", str(settings), "--config-path", str(training_config),
+                        "--data-dir", str(data), "--data-subdir", "approved/train", "--run-id", "stable",
+                        "--receipt", str(tmp_path / "receipt.json"), "--launch-approved"]) == 1
+    assert len(staged) == 1
+    assert 'error: "local_stop_before_cloud"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("secret,exit_code", [("approved-existing-secret", 0), (None, 1)])
+def test_online_preflight_requires_named_secret_without_local_key(tmp_path, monkeypatch, capsys, secret, exit_code):
+    monkeypatch.delenv("WANDB_API_KEY", raising=False)
+    monkeypatch.setitem(sys.modules, "modal", None)
+    module = launcher()
+    value = config(True)
+    value["tracking"].update(mode="online", project="approved", entity="team", private_project_approved=True)
+    data = tmp_path / "data"
+    prepared(data, value)
+    settings, training_config = tmp_path / "launch.json", tmp_path / "train.json"
+    settings.write_text(json.dumps({**approved(), "wandb_secret": secret}))
+    training_config.write_text(json.dumps(value))
+    assert module.main(["preflight", "--launch-config", str(settings), "--config-path", str(training_config),
+                        "--data-dir", str(data), "--data-subdir", "approved/train", "--run-id", "stable",
+                        "--launch-approved"]) == exit_code
+    output = capsys.readouterr().out
+    assert ("remote_unverified" if secret else "approved_online_secret_required") in output
+
+
+def test_online_upload_file_validation_can_use_internal_configuration_only_boundary(tmp_path, monkeypatch):
+    monkeypatch.delenv("WANDB_API_KEY", raising=False)
+    value = config(True)
+    value["tracking"].update(mode="online", project="approved", entity="team", private_project_approved=True)
+    data = tmp_path / "data"
+    prepared(data, value)
+    assert [path.name for path in launcher().training_upload_files(value, data, True, require_credentials=False)] == [
+        "train.jsonl", "validation.jsonl", "split_manifest.json"]
+    with pytest.raises(ValueError, match="credentials"):
+        launcher().training_upload_files(value, data, True)

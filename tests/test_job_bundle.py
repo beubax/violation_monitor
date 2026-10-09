@@ -55,3 +55,14 @@ def test_bundle_rejects_existing_output_and_source_overlap(tmp_path):
     with pytest.raises(ValueError):
         launcher().stage_bundle(root, root / "src")
     assert (output / "keep").read_text() == "user file"
+
+
+def test_bundle_still_rejects_user_supplied_symlink_ancestor(tmp_path):
+    root = project(tmp_path)
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(destination, target_is_directory=True)
+    with pytest.raises(ValueError, match="unsafe_output_path"):
+        launcher().stage_bundle(root, alias / "bundle")
+    assert not (destination / "bundle").exists()

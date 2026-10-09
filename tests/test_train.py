@@ -115,6 +115,23 @@ def test_preflight_reads_only_scoped_train_validation(tmp_path):
         training().validate_training_inputs(value, directory)
 
 
+def test_configuration_only_preflight_does_not_disable_runtime_credentials(tmp_path, monkeypatch):
+    monkeypatch.delenv("WANDB_API_KEY", raising=False)
+    value = config(True)
+    value["tracking"].update(mode="online", project="approved", entity="team", private_project_approved=True)
+    value["require_credentials"] = False  # Public config cannot change the runtime boundary.
+    directory = tmp_path / "data"
+    prepared(directory, value)
+    training().validate_config(value, require_credentials=False)
+    rows, _ = training().validate_training_inputs(value, directory, require_credentials=False)
+    assert len(rows["train"]) == 2
+    with pytest.raises(ValueError, match="credentials"):
+        training().validate_training_inputs(value, directory)
+    with pytest.raises(ValueError, match="credentials"):
+        training().run_training(value, directory, tmp_path / "output")
+    assert not (tmp_path / "output").exists()
+
+
 @pytest.mark.parametrize("field,value", [("training_ready", False), ("pending_gates", ["human_review"]),
                                          ("dataset_fingerprint", "b" * 64), ("seed", 7), ("usage_approval", {"approved": False})])
 def test_unready_or_mismatched_data_rejected_before_loading(tmp_path, field, value):

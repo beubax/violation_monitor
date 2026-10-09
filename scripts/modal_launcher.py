@@ -108,10 +108,10 @@ def stage_bundle(project_dir: Path, output_dir: Path) -> dict:
     return {"status": "staged", "files": len(names), "output_dir": str(output_dir)}
 
 
-def training_upload_files(config: dict, data_dir: Path, approved: bool) -> list[Path]:
+def training_upload_files(config: dict, data_dir: Path, approved: bool, *, require_credentials: bool = True) -> list[Path]:
     if approved is not True:
         raise ValueError("separate_data_upload_approval_required")
-    validate_training_inputs(config, data_dir)
+    validate_training_inputs(config, data_dir, require_credentials=require_credentials)
     return [data_dir / name for name in ("train.jsonl", "validation.jsonl", "split_manifest.json")]
 
 
@@ -312,7 +312,7 @@ def main(argv=None) -> int:
         if args.command == "launch" and args.mode == "evaluate":
             raise ValueError("evaluation_launcher_pending_backend_validation")
         config["tracking"]["run_id"] = args.run_id
-        validate_training_inputs(config, args.data_dir)
+        validate_training_inputs(config, args.data_dir, require_credentials=False)
         if config["tracking"]["mode"] == "online" and not launch["wandb_secret"]:
             raise ValueError("approved_online_secret_required")
         if config["tracking"]["mode"] != "online" and launch["wandb_secret"]:
@@ -323,7 +323,7 @@ def main(argv=None) -> int:
                   "potential_charge_usd": launch["potential_charge_usd"], "remaining_envelope_usd": launch["remaining_envelope_usd"]})
             return 0
         if args.command == "upload":
-            files = training_upload_files(config, args.data_dir, args.data_upload_approved)
+            files = training_upload_files(config, args.data_dir, args.data_upload_approved, require_credentials=False)
             os.environ["MODAL_PROFILE"] = launch["profile"]
             import modal
             from modal.config import _set_profile
@@ -342,7 +342,7 @@ def main(argv=None) -> int:
             args.stop_after_checkpoint % config["save_steps"] or args.stop_after_checkpoint >= config["max_steps"]):
             raise ValueError("stop_requires_intermediate_checkpoint_step")
         with tempfile.TemporaryDirectory(prefix="trace-job-") as directory:
-            bundle = Path(directory) / "bundle"
+            bundle = Path(directory).resolve() / "bundle"
             stage_bundle(ROOT, bundle)
             app, job, _ = create_app(launch, bundle)
             with app.run(detach=True, environment_name=launch["environment"]):

@@ -52,7 +52,7 @@ def safe_file(path: Path) -> None:
         raise ValueError("unsafe_input_path")
 
 
-def validate_config(config: dict) -> None:
+def validate_config(config: dict, *, require_credentials: bool = True) -> None:
     validate_training_identity(config)
     for key, value in SETTINGS.items():
         if config.get(key) != value:
@@ -69,12 +69,12 @@ def validate_config(config: dict) -> None:
             raise ValueError("pilot_caps_or_intervals_invalid")
     else:
         raise ValueError("training_run_kind_required")
-    validate_tracking(config.get("tracking"))
+    validate_tracking(config.get("tracking"), require_credentials=require_credentials)
 
 
-def validate_training_inputs(config: dict, data_dir: Path) -> tuple[dict, dict]:
+def validate_training_inputs(config: dict, data_dir: Path, *, require_credentials: bool = True) -> tuple[dict, dict]:
     """Only manifest/train/validation are read; a frozen test mount is unnecessary."""
-    validate_config(config)
+    validate_config(config, require_credentials=require_credentials)
     safe_file(data_dir / "split_manifest.json")
     manifest = read_json(data_dir / "split_manifest.json")
     if not isinstance(manifest, dict) or manifest.get("training_ready") is not True or manifest.get("pending_gates") != []:

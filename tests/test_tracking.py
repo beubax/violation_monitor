@@ -25,6 +25,17 @@ def test_online_requires_explicit_project_approval_and_credentials(monkeypatch):
         tracking().validate_tracking({"mode": "online", "project": "approved", "entity": "team", "private_project_approved": True})
 
 
+def test_configuration_only_online_validation_keeps_privacy_and_runtime_credentials(monkeypatch, tmp_path):
+    monkeypatch.delenv("WANDB_API_KEY", raising=False)
+    settings = {"mode": "online", "project": "approved", "entity": "team", "private_project_approved": True}
+    tracking().validate_tracking(settings, require_credentials=False)
+    with pytest.raises(ValueError, match="private_project_approval"):
+        tracking().validate_tracking({**settings, "private_project_approved": False}, require_credentials=False)
+    with pytest.raises(ValueError, match="credentials"):
+        tracking().Recorder(tmp_path / "output", settings, {"run_id": "logical", "segments": []})
+    assert not (tmp_path / "output").exists()
+
+
 def test_disabled_tracking_local_metrics_and_persistence(tmp_path):
     commits = []
     recorder = tracking().Recorder(tmp_path, {"mode": "disabled"}, {"run_id": "logical", "segments": []}, persist=lambda: commits.append(True))
