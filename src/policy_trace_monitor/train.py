@@ -59,7 +59,7 @@ def validate_config(config: dict, *, require_credentials: bool = True) -> None:
             raise ValueError(f"training_setting_mismatch:{key}")
     kind = config.get("run_kind")
     cap, steps = config.get("max_train_examples"), config.get("max_steps")
-    if type(cap) is not int or type(steps) is not int:
+    if (kind != "main" and type(cap) is not int) or type(steps) is not int:
         raise ValueError("invalid_training_caps")
     if kind == "smoke":
         if not 1 <= cap <= 256 or not 1 <= steps <= 20 or config.get("save_steps") != 10 or config.get("eval_strategy") != "no":
@@ -67,6 +67,9 @@ def validate_config(config: dict, *, require_credentials: bool = True) -> None:
     elif kind == "pilot":
         if not 1 <= cap <= 5000 or steps != -1 or config.get("save_steps") != 100 or config.get("eval_strategy") != "steps":
             raise ValueError("pilot_caps_or_intervals_invalid")
+    elif kind == "main":
+        if "max_train_examples" not in config or cap is not None or steps != -1 or config.get("save_steps") != 100 or config.get("eval_strategy") != "steps":
+            raise ValueError("main_caps_or_intervals_invalid")
     else:
         raise ValueError("training_run_kind_required")
     validate_tracking(config.get("tracking"), require_credentials=require_credentials)
@@ -84,6 +87,8 @@ def validate_training_inputs(config: dict, data_dir: Path, *, require_credential
         raise ValueError("dataset_usage_approval_required")
     if manifest.get("dataset_fingerprint") != config["dataset_fingerprint"]:
         raise ValueError("dataset_fingerprint_mismatch")
+    if manifest.get("accepted_max_length") is not None and manifest["accepted_max_length"] != config["max_length"]:
+        raise ValueError("audited_context_mismatch")
     if manifest.get("seed") != 42 or manifest.get("target_ratios") != SETTINGS["split_targets"] or manifest.get("overlap") != {"example_ids": 0, "trajectory_group_ids": 0}:
         raise ValueError("dataset_split_contract_mismatch")
     rows, hashes = {}, {}

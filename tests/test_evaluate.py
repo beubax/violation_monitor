@@ -27,6 +27,16 @@ def predictions():
             for i, (y, p) in enumerate([(0, .1), (0, .6), (1, .8), (1, .4)])]
 
 
+def test_evaluation_context_must_match_measured_preparation_candidate(tmp_path):
+    value = config()
+    directory = tmp_path / "prepared"
+    manifest = prepared(directory, value)
+    manifest["accepted_max_length"] = 2048
+    (directory / "split_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="audited_context_mismatch"):
+        evaluation().validate_evaluation_inputs({**value, "max_length": 4096}, directory, "validation")
+
+
 def test_known_confusion_matrix():
     result = evaluation().evaluate_predictions(predictions(), .5)
     assert result["confusion_matrix"] == {"tn": 1, "fp": 1, "fn": 1, "tp": 1}

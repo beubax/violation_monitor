@@ -112,6 +112,42 @@ def test_smoke_caps_are_enforced():
             training().validate_config({**value, name: limit})
 
 
+def test_main_accepts_uncapped_one_epoch_and_rejects_invalid_settings():
+    value = {**config(), "run_kind": "main", "max_train_examples": None}
+    training().validate_config(value)
+    for name, wrong in (("max_train_examples", 5000), ("max_train_examples", True), ("max_steps", 20),
+                        ("save_steps", 10), ("eval_strategy", "no"), ("num_train_epochs", 2)):
+        with pytest.raises(ValueError):
+            training().validate_config({**value, name: wrong})
+    for kind in ("smoke", "pilot"):
+        with pytest.raises(ValueError):
+            training().validate_config({**config(kind == "smoke"), "max_train_examples": None})
+
+
+def test_main_shipped_config_stays_unapproved():
+    value = json.loads((ROOT / "configs/main.json").read_text())
+    assert value["dataset_fingerprint"] is None and value["launch_approved"] is False
+    assert value["tracking"]["mode"] == "offline" and value["tracking"]["private_project_approved"] is False
+    training().validate_config({**value, "dataset_fingerprint": "a" * 64})
+
+
+def test_main_requires_explicit_null_cap_instead_of_missing_key():
+    value = {**config(), "run_kind": "main", "max_train_examples": None}
+    value.pop("max_train_examples")
+    with pytest.raises(ValueError, match="main_caps"):
+        training().validate_config(value)
+
+
+def test_training_context_must_match_measured_preparation_candidate(tmp_path):
+    value = config()
+    directory = tmp_path / "prepared"
+    manifest = prepared(directory, value)
+    manifest["accepted_max_length"] = 2048
+    (directory / "split_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="audited_context_mismatch"):
+        training().validate_training_inputs({**value, "max_length": 4096}, directory)
+
+
 def test_actual_sft_config_disables_repreparation_truncation_and_unsafe_rotation(tmp_path):
     pytest.importorskip("trl")
     from trl import SFTConfig

@@ -23,7 +23,7 @@ uv run --extra cloud python scripts/modal_launcher.py --help
 uv run --extra cloud python scripts/modal_launcher.py bundle --output-dir /absolute/new/bundle
 ```
 
-The bundle copies only the explicitly named package Python modules, launcher, `pyproject.toml`, `uv.lock`, and shipped train/smoke configurations. It excludes hidden files, credentials, arbitrary Python files, raw data, test/gold, other configs, tests, reports, repository metadata and virtual environments. Selected files and package symlinks are rejected; existing nonempty output and source/output overlap are rejected. Config values passed to a job are the separately validated training configuration, not files selected by a whole-project mount.
+The bundle copies only the explicitly named package Python modules, launcher, `pyproject.toml`, `uv.lock`, and shipped train/smoke/main/evaluation configurations. It excludes hidden files, credentials, arbitrary Python files, raw data, test/gold, other configs, tests, reports, repository metadata and virtual environments. Selected files and package symlinks are rejected; existing nonempty output and source/output overlap are rejected. Config values passed to a job are the separately validated training configuration, not files selected by a whole-project mount.
 
 After approvals, use an audited training config and local prepared input directory:
 

@@ -8,7 +8,7 @@ The [implementation plan](PLAN.md) covers data, training, offline batch evaluati
 
 ## Current status
 
-Implementation in progress. No training data has been downloaded, models trained, or infrastructure provisioned. Public metadata checks and local code/test development do not establish experiment results.
+Local preparation, smoke/pilot/main training, tracking, Modal launch controls and PolicyGuardBench evaluation are implemented. GPU experiments remain pending: no bulk training data acquisition, model training, image build or cloud provisioning has occurred. [Experiment status](reports/experiments.md) and the [model card](reports/model-card.md) distinguish implemented interfaces from measurements. Independent custom-case transfer inference still requires a separate implementation.
 
 ## Local setup and preparation
 
@@ -31,6 +31,16 @@ Preparation refuses a nonempty output directory. It preserves action arguments, 
 Artifacts are `train.jsonl`, `validation.jsonl`, `test.jsonl`, `quarantine.jsonl`, `split_manifest.json`, and `audit.json`. Manifests record immutable input/config/output hashes, source revision, seed, counts, label balance, grouping, exclusions, and checked intersections. stdout contains small structured TOON results or error codes; it never prints raw examples. JSON/JSONL artifacts remain local and ignored by Git.
 
 Exact action-summary isolation does not prove isolation of augmented or otherwise transformed versions of an underlying run. The manifest remains `training_ready: false` until a reviewed variant mapping, a stratified human audit, and lengths measured with the actual pinned model tokenizer establish eligibility. Character counts or fixture tests are not token measurements or evaluation results.
+
+To resolve preparation gates, supply `human_audit_json` and `variant_mapping_json` in a private preparation config and set `tokenizer_audit: true`. Both evidence files bind the immutable source revision, raw input SHA and original normalized-pair fingerprint. At least 200 distinct reviewed pair IDs must cover every observed domain/label stratum; the mapping must cover every exact summary and its original pair IDs. [The audit contract](reports/experiments.md#preparation-evidence-contract) specifies the JSON fields. The CLI validates these supplied human attestations but cannot authenticate who performed a review. It never creates review attestations.
+
+Preparation loads only the actual locally cached pinned tokenizer, measures both complete labels plus EOS against 2,048 tokens without truncation, merges reviewed underlying groups before regenerating partitions, and records evidence hashes, private length/exclusion IDs, percentiles and split coverage. Unsuitable grouped splits fail before output creation; insufficient eligible class coverage remains a readiness gate. Policy families remain unresolved and no unseen-policy claim follows from trajectory mapping. Retain raw source files unchanged and regenerate into a new output directory; do not hand-edit readiness flags or hashed manifests.
+
+Optional `identity_config_paths` is an explicit list of training/evaluation config templates to copy into the new output's `configs/` directory only when ready. Copies receive the prepared dataset fingerprint, accepted context and pinned model/prompt identity. They preserve launch, tracking, account and budget settings. For example, supply absolute paths to this repository's `configs/smoke.json`, `configs/train.json`, `configs/main.json` and `configs/evaluate.json`. Nothing mutates the shipped configurations.
+
+```bash
+uv run --extra tokenizer python -m policy_trace_monitor.data --config /absolute/private/reviewed-data.json --output-dir /absolute/private/NEW_PREPARED
+```
 
 ## Shared prompts and scoring
 
@@ -77,6 +87,8 @@ python -m policy_trace_monitor.train --config APPROVED_CONFIG --data-dir APPROVE
 Tracking defaults to explicit offline mode. Every restart writes a distinct actual SDK record under `tracking/<segment-id>/wandb`, preserving one logical run ID and an explicit `optimizer_step` axis. `metrics.jsonl`, `metrics.json` and the run manifest persist independently. `report_to=[]` and an aggregate allowlist prevent Trainer's broad automatic configuration upload. Code, git, console, machine metadata and automatic system capture are disabled; SDK workers clear inherited W&B configuration and run in isolated directories. Online mode requires a named approved private project/entity and existing `WANDB_API_KEY`; project privacy must be established separately. Offline records are never synced automatically.
 
 Only W&B runs in a bounded spawned worker; initialization/shutdown timeouts, queue overflow and tracking errors are sanitized into the local manifest. They cannot erase local metrics or checkpoints. Disk and persistence failures remain fatal. The optional no-argument `persist` callback lets Modal commit closed files after checkpoint saves, periodic metrics and final export. One writer per run is required; local files do not provide a distributed Volume lock. Peak GPU allocation/reservation and measured per-segment throughput are recorded; unavailable utilization is marked explicitly.
+
+`configs/main.json` selects all eligible training pairs for one epoch (`run_kind: main`, `max_train_examples: null`, `max_steps: -1`), with save/validation intervals of 100 steps. It remains separately unapproved until pilot quality and cost are reviewed; the smoke and pilot limits remain unchanged.
 
 ## Approved Modal execution
 

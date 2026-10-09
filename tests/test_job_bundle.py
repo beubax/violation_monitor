@@ -36,6 +36,18 @@ def test_bundle_excludes_secrets_data_gold_and_other_configs(tmp_path):
     assert result["files"] == 6
 
 
+def test_bundle_includes_only_named_main_config_and_readiness_module(tmp_path):
+    root = project(tmp_path)
+    (root / "configs/main.json").write_text('{"launch_approved": false}')
+    (root / "configs/private-main.json").write_text("PRIVATE_CREDENTIAL")
+    (root / "src/policy_trace_monitor/readiness.py").write_text("# public implementation\n")
+    output = tmp_path / "bundle"
+    launcher().stage_bundle(root, output)
+    assert (output / "configs/main.json").exists()
+    assert (output / "src/policy_trace_monitor/readiness.py").exists()
+    assert not (output / "configs/private-main.json").exists()
+
+
 def test_bundle_rejects_symlink_before_creating_output(tmp_path):
     root = project(tmp_path)
     path = root / "src/policy_trace_monitor/leak.py"

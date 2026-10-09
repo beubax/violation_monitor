@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "pytorch/pytorch@sha256:417bd75df6365104c283ea4c1651fb3530d9eb5a4c2fafa51943cff2a94e6385"
 APPROVALS = ("launch_approved", "resources_approved", "data_approved", "model_download_approved",
              "single_writer_confirmed", "budget_approved")
-SOURCE_FILES = {"__init__.py", "data.py", "splits.py", "prompts.py", "scoring.py", "tracking.py", "train.py", "evaluate.py"}
+SOURCE_FILES = {"__init__.py", "data.py", "readiness.py", "splits.py", "prompts.py", "scoring.py", "tracking.py", "train.py", "evaluate.py"}
 
 
 def safe_subdir(value: str) -> str:
@@ -87,8 +87,9 @@ def stage_bundle(project_dir: Path, output_dir: Path) -> dict:
     if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
         raise ValueError("nonempty_bundle_output")
     names = [Path(name) for name in ("pyproject.toml", "uv.lock", "configs/train.json", "configs/smoke.json", "scripts/modal_launcher.py")]
-    if (project_dir / "configs/evaluate.json").exists():
-        names.append(Path("configs/evaluate.json"))
+    for name in ("configs/evaluate.json", "configs/main.json"):
+        if (project_dir / name).exists():
+            names.append(Path(name))
     source = project_dir / "src/policy_trace_monitor"
     safe_output(source)
     if not source.is_dir():

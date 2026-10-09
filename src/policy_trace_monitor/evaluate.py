@@ -112,6 +112,8 @@ def validate_evaluation_inputs(config: dict, data_dir: Path, split: str, adapter
         raise ValueError("dataset_usage_approval_required")
     if manifest.get("dataset_fingerprint") != config["dataset_fingerprint"]:
         raise ValueError("dataset_fingerprint_mismatch")
+    if manifest.get("accepted_max_length") is not None and manifest["accepted_max_length"] != config["max_length"]:
+        raise ValueError("audited_context_mismatch")
     if manifest.get("seed") != 42 or manifest.get("target_ratios") != SETTINGS["split_targets"] or manifest.get("overlap") != {"example_ids": 0, "trajectory_group_ids": 0}:
         raise ValueError("dataset_split_contract_mismatch")
     manifest_sha256 = file_hash(data_dir / "split_manifest.json")

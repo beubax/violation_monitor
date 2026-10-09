@@ -216,9 +216,9 @@ Measure inference memory independently of QLoRA training fit. Start by evaluatin
 
 Any future endpoint requires authentication, readiness based on real inference, input/context limits, bounded queuing, versioned artifacts, rollback, and monitoring without raw trace logging. Model failures must never produce a default safe verdict. Hosting, API contract, and deployment budget will be decided in that later plan, not required to complete this experiment.
 
-## 9. Planned repository layout
+## 9. Repository layout
 
-The following is an implementation target, not files already created:
+The local implementation contains the following modules. Real GPU fit, training, inference, remote persistence and human-review evidence remain execution gates; independent custom transfer inference is not implemented.
 
 ```text
 trace_examiner/
@@ -230,9 +230,11 @@ trace_examiner/
   configs/                 # Dataset, training, evaluation, tracking configurations
   src/policy_trace_monitor/
     data.py                # Source audit and normalized records
+    readiness.py           # Supplied review evidence and actual tokenizer coverage
     splits.py              # Grouping, split manifests, leakage checks
     prompts.py             # Shared serialization
     train.py               # Completion-only QLoRA training
+    tracking.py            # Private aggregate tracking and durable offline records
     scoring.py             # Label scoring and calibration
     evaluate.py            # Metrics, slices, performance measurement
     trace_eval.py          # Independent full-trace case validation and projections

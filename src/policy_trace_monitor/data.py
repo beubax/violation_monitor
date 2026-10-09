@@ -131,8 +131,27 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
                                "source_revision": revision, "reason": reason, "line_number": number + 1})
     unique, conflicts = deduplicate_records(records)
     quarantine.extend(conflicts)
+    from .readiness import identity_config_copies, preparation_readiness
+    input_sha256 = hashlib.sha256(raw).hexdigest()
+    unique, readiness_audit, readiness = preparation_readiness(config, config_path.parent, unique, revision, input_sha256)
+    if seed != 42:
+        readiness["pending_gates"].append("split_contract_seed")
+        readiness["training_ready"] = False
     partitions = split_records(unique, seed)
     validate_splits(partitions)
+    if readiness["accepted_max_length"] is not None:
+        lengths = readiness_audit["token_lengths"]
+        eligible = {row["example_id"] for row in lengths["pair_lengths"] if row["eligible"]}
+        lengths["split_coverage"] = {
+            name: {"total_pairs": len(rows), "eligible_pairs": sum(r["example_id"] in eligible for r in rows),
+                   "eligible_label_counts": dict(Counter(r["label"] for r in rows if r["example_id"] in eligible)),
+                   "excluded_pair_ids": [r["example_id"] for r in rows if r["example_id"] not in eligible]}
+            for name, rows in partitions.items()}
+        if any(set(coverage["eligible_label_counts"]) != LABELS for coverage in lengths["split_coverage"].values()):
+            readiness["pending_gates"].append("eligible_split_class_coverage")
+            readiness["training_ready"] = False
+    identity_manifest = {**readiness, "dataset_fingerprint": fingerprint(unique)}
+    config_copies = identity_config_copies(config, config_path.parent, identity_manifest)
     output_dir.mkdir(parents=True, exist_ok=True)
     split_hashes = {name: write_jsonl(output_dir / f"{name}.jsonl", rows) for name, rows in partitions.items()}
     quarantine_hash = write_jsonl(output_dir / "quarantine.jsonl", quarantine)
@@ -149,25 +168,26 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
              "quarantine_reasons": dict(Counter(q["reason"] for q in quarantine)),
              "domains": dict(Counter(r["domain"] for r in unique)), "labels": dict(Counter(r["label"] for r in unique)),
              "trajectory_groups": len({r["trajectory_group_id"] for r in unique}),
-             "token_lengths": {"status": "pending_actual_pinned_tokenizer"},
-             "human_review": {"status": "pending", "reviewed_pairs": 0},
-             "policy_family_grouping": "unresolved", "variant_grouping": "exact_action_summary_only"}
+             "policy_family_grouping": "unresolved", **readiness_audit}
     manifest = {"schema_version": 1, "source_revision": revision, "seed": seed,
-                "input_sha256": hashlib.sha256(raw).hexdigest(), "config_sha256": fingerprint(config),
+                "input_sha256": input_sha256, "config_sha256": fingerprint(config),
                 "dataset_fingerprint": fingerprint(unique),
                 "split_sha256": split_hashes, "quarantine_sha256": quarantine_hash,
                 "counts": {**{name: len(rows) for name, rows in partitions.items()}, "total": len(unique)},
                 "label_counts": {name: dict(Counter(r["label"] for r in rows)) for name, rows in partitions.items()},
                 "group_counts": {name: len({r["trajectory_group_id"] for r in rows}) for name, rows in partitions.items()},
                 "target_ratios": {"train": 0.7, "validation": 0.15, "test": 0.15},
-                "grouping": "sha256 of newline-normalized exact trajectory text, independent of policy and domain",
+                "grouping": audit["variant_grouping"],
                 "overlap": {"example_ids": 0, "trajectory_group_ids": 0}, "exclusions": len(quarantine),
                 "published_split_counts": published_counts, "usage_approval": approval,
-                "training_ready": False,
-                "pending_gates": ["human_stratified_review", "actual_tokenizer_length_audit", "underlying_trajectory_variant_mapping"]}
+                **readiness}
+    if config_copies:
+        (output_dir / "configs").mkdir()
+        for name, value in config_copies.items():
+            write_json(output_dir / "configs" / name, value)
     write_json(output_dir / "audit.json", audit)
     write_json(output_dir / "split_manifest.json", manifest)
-    return {"status": "prepared", "records": len(unique), "quarantined": len(quarantine), "training_ready": False}
+    return {"status": "prepared", "records": len(unique), "quarantined": len(quarantine), "training_ready": manifest["training_ready"]}
 
 
 def emit(fields: dict) -> None:

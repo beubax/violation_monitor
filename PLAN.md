@@ -124,7 +124,7 @@ The synthetic `records` fixture must include multiple policy pairs per trajector
 
 ## Task 3 QLoRA training with resumable artifacts
 
-**Files:** Create `train.py`, `configs/smoke.json`, `tests/test_train.py`, `tests/test_tracking.py`. Update `configs/train.json`, locked training dependencies (including wandb), and README.
+**Files:** Create `train.py`, focused `tracking.py`, `configs/smoke.json`, `tests/test_train.py`, `tests/test_tracking.py`. Update `configs/train.json`, locked training dependencies (including wandb), and README.
 
 **Interfaces:**
 
@@ -156,13 +156,15 @@ The synthetic `records` fixture must include multiple policy pairs per trajector
 - [ ] Keep run ID stable across preemption, persist the start count before loading, cap starts at 3, and select only a complete fingerprint-matching checkpoint. Disable error retries initially. Refuse to silently restart an advanced run with no valid checkpoint. A completed run returns its existing result instead of retraining. Verify these decisions locally; actual cross-container durability waits for approved smoke.
 - [ ] Pin Modal SDK/CLI, record its version/help and checked detached-launch/status/log/cancellation commands in the runbook. Account names, Volumes, Secrets, payment method and usage permissions must be resolved before any image build or launch. No interactive login in a GPU job.
 
-Planned launch interface (Task 4 must verify against the pinned SDK):
+Implemented launch interface (lazy pinned SDK `App.run(detach=True)` and `Function.spawn()`, with no module-global App):
 
 ```bash
-uv run --extra cloud modal run --detach scripts/modal_launcher.py::main \
-  --mode train --config-path configs/smoke.json \
+uv run --extra cloud python scripts/modal_launcher.py launch \
+  --launch-config /absolute/private/approved-modal.json \
+  --mode train --config-path /absolute/private/approved-smoke.json \
+  --data-dir /absolute/private/prepared \
   --data-subdir APPROVED_TRAIN_VALIDATION_SUBDIR --run-id UNIQUE_RUN_ID \
-  --launch-approved
+  --launch-approved --receipt /absolute/private/receipts/UNIQUE_RUN_ID.json
 ```
 
 No launch without explicit approval, resolved local preflight, and separately approved account/resource/data setup. Online W&B uses a Secret containing `WANDB_API_KEY`; explicitly offline mode persists SDK records for later authorized sync. Hugging Face remains the model/dataset registry, not the compute provider.
@@ -225,7 +227,9 @@ The synthetic `case` fixture must have valid requirement/event IDs and a distinc
 
 ## Task 7 Pilot, main experiment and final report
 
-**Files:** Update configurations, `reports/experiments.md`, `reports/model-card.md`, README. Model/checkpoint artifacts remain in persistent private storage.
+**Files:** Update `data.py`, focused `readiness.py`, `tests/test_readiness.py`, data configuration, `reports/experiments.md`, `reports/model-card.md`, README and narrow SPEC/PLAN integration status. Add `configs/main.json` and minimal main-run validator/bundle tests. Model/checkpoint artifacts remain in persistent private storage.
+
+Local Task 7 delivers review-evidence validation and fresh readiness regeneration, the real cached-tokenizer length audit, explicit identity config copies, all-eligible one-epoch main configuration, and honest reporting/reproduction interfaces. The experiment checklist below remains pending until real approved runs. Human audit evidence, dataset usage permission, account/rates/launch approvals and GPU verification remain unresolved. Independent custom-case inference is a separate implementation gap; validated projections alone are not transfer results.
 
 - [ ] Run `uv run pytest -m 'not gpu' -q`; all offline checks must pass. Obtain approval and complete Task 3/4's real CUDA and persistence checks.
 - [ ] Launch one approved 5,000-example pilot. Record loss, validation quality, steps/second, peak memory, startup and checkpoint overhead; estimate full-run cost from eligible example counts and representative throughput.
@@ -247,4 +251,4 @@ Choose persistent GPU hosting only after those measurements and explicit deploym
 
 The user selected subagent-driven implementation. Implementing local code does not authorize image builds, paid jobs, uploading private data, or creating cloud resources. Each such gate remains explicit.
 
-Implementation is in progress; command examples must be verified against the implemented interfaces. Installation versions, immutable model/dataset revisions, container digest and account-specific paths are resolved and recorded in Tasks 1–4 before paid execution—not assumed here. Local pipeline verification is separate from GPU experiments and human label review.
+Local implementations for Tasks 1–6 and Task 7 preparation/reporting are present. Immutable model/dataset revisions, locked versions and the image candidate are recorded; account/resource/private-project/rate inputs and real Linux/CUDA/cloud checks remain unresolved. See the experiment report and jobs runbook for checked CLI interfaces. Local verification does not complete Task 7's experiment checklist or establish human label review.
