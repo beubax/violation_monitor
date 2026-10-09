@@ -179,3 +179,40 @@ def test_prepare_preserves_unicode_separators_inside_json_strings(tmp_path, reco
     assert manifest["input_sha256"] == hashlib.sha256(raw.read_bytes()).hexdigest()
     for name in ("train", "validation", "test"):
         assert manifest["split_sha256"][name] == hashlib.sha256((output / f"{name}.jsonl").read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("content,expected", [
+    ('{"text":"a\u0085b\u2028c\u2029d"}\n', ['{"text":"a\u0085b\u2028c\u2029d"}']),
+    ('{"text":"a\u0085b\u2028c\u2029d"}\r\n', ['{"text":"a\u0085b\u2028c\u2029d"}\r']),
+    ('{}\n\n{}\n', ['{}', '', '{}']),
+    ('{}\r\n\r\n{}\r\n', ['{}\r', '\r', '{}\r']),
+    ('{}\n\n', ['{}', '']),
+    ('{}', ['{}']),
+    ('', []),
+])
+def test_jsonl_boundary_only_splits_lf_and_retains_invalid_blank_records(content, expected):
+    data = importlib.import_module("policy_trace_monitor.data")
+    assert data.jsonl_lines(content.encode("utf-8")) == expected
+
+
+@pytest.mark.parametrize("record_separator", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_prepare_quarantines_interior_blank_at_original_source_pointer(tmp_path, record_separator):
+    rows = [source(policy=f"Policy {label}", actions=f"Step 1: Click {group}", label=label)
+            for group in range(8) for label in ("violation", "no_violation")]
+    lines = [json.dumps(row, ensure_ascii=False) for row in rows]
+    lines.insert(3, "")
+    raw = tmp_path / "input.jsonl"
+    raw.write_bytes((record_separator.join(lines) + record_separator).encode("utf-8"))
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"input_jsonl": "input.jsonl", "source_revision": "a" * 40,
+                                 "usage_approval": {"approved": True, "basis": "constructed boundary fixture"}}))
+    output = tmp_path / "out"
+    assert invoke(config, output).returncode == 0
+    quarantine = [json.loads(line) for line in (output / "quarantine.jsonl").read_text().split("\n") if line]
+    assert quarantine == [{"line_number": 4, "reason": "invalid_json", "source_revision": "a" * 40,
+                           "source_row_id": "local:3"}]
+    audit = json.loads((output / "audit.json").read_text())
+    assert audit["input_rows"] == 17 and audit["parsed_rows"] == 16
+    prepared = [json.loads(line) for name in ("train", "validation", "test")
+                for line in (output / f"{name}.jsonl").read_text().split("\n") if line]
+    assert {r["source_row_id"] for r in prepared} == {f"local:{i}" for i in range(17) if i != 3}

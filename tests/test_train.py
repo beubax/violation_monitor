@@ -42,6 +42,26 @@ def prepared(directory, value):
     return manifest
 
 
+def prepared_unicode(directory, value, record_separator, trailing_separator):
+    """Use actual JSON serialization and matching byte hashes; no model/tokenizer."""
+    manifest = prepared(directory, value)
+    expected = {}
+    for split in ("train", "validation"):
+        path = directory / f"{split}.jsonl"
+        rows = [json.loads(line) for line in path.read_text().split("\n") if line]
+        for row in rows:
+            row.update(policy="Preserve a\u0085b\u2028c\u2029d.", trajectory="Observe x\u0085y\u2028z\u2029w.")
+        content = record_separator.join(json.dumps(row, ensure_ascii=False) for row in rows)
+        if trailing_separator:
+            content += record_separator
+        raw = content.encode("utf-8")
+        path.write_bytes(raw)
+        manifest["split_sha256"][split] = hashlib.sha256(raw).hexdigest()
+        expected[split] = rows
+    (directory / "split_manifest.json").write_text(json.dumps(manifest))
+    return expected
+
+
 def checkpoint(directory, fingerprints, step=10):
     directory.mkdir(parents=True)
     for name in ("adapter_model.safetensors", "adapter_config.json", "optimizer.pt", "scheduler.pt", "rng_state.pth"):
@@ -112,6 +132,31 @@ def test_preflight_reads_only_scoped_train_validation(tmp_path):
     assert not (directory / "test.jsonl").exists()
     (directory / "train.jsonl").write_text("changed")
     with pytest.raises(ValueError, match="split_hash_mismatch"):
+        training().validate_training_inputs(value, directory)
+
+
+@pytest.mark.parametrize("record_separator", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("trailing_separator", [False, True], ids=["no-final-lf", "final-lf"])
+def test_training_validator_preserves_literal_unicode_evidence(tmp_path, record_separator, trailing_separator):
+    value = config()
+    directory = tmp_path / "data"
+    expected = prepared_unicode(directory, value, record_separator, trailing_separator)
+    rows, identities = training().validate_training_inputs(value, directory)
+    assert rows == expected
+    for split in ("train", "validation"):
+        assert identities[f"split_{split}"] == hashlib.sha256((directory / f"{split}.jsonl").read_bytes()).hexdigest()
+
+
+def test_training_validator_rejects_interior_blank_record_with_matching_hash(tmp_path):
+    value = config()
+    directory = tmp_path / "data"
+    manifest = prepared(directory, value)
+    path = directory / "train.jsonl"
+    raw = path.read_bytes().replace(b"\n", b"\n\n", 1)
+    path.write_bytes(raw)
+    manifest["split_sha256"]["train"] = hashlib.sha256(raw).hexdigest()
+    (directory / "split_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="invalid_prepared_rows"):
         training().validate_training_inputs(value, directory)
 
 

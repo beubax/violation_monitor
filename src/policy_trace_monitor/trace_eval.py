@@ -9,7 +9,7 @@ import re
 import sys
 
 from . import __version__
-from .data import emit, fingerprint, write_json, write_jsonl
+from .data import emit, fingerprint, jsonl_lines, write_json, write_jsonl
 
 
 VERDICTS = {"violation", "no_violation", "insufficient_evidence"}
@@ -192,7 +192,7 @@ def prepare_cases(cases_path: Path, output_dir: Path) -> dict:
         raise ValueError("nonempty_output_directory")
     try:
         raw = cases_path.read_bytes()
-        cases = [json.loads(line) for line in raw.decode("utf-8").splitlines()]
+        cases = [json.loads(line) for line in jsonl_lines(raw)]
     except (OSError, UnicodeError, json.JSONDecodeError):
         raise ValueError("invalid_cases_file") from None
     if not cases:

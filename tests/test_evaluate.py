@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from test_train import config as training_config, prepared
+from test_train import config as training_config, prepared, prepared_unicode
 
 
 def evaluation():
@@ -116,6 +116,31 @@ def test_input_validation_only_reads_requested_split_and_requires_frozen_test(tm
     value["tracking"].update(mode="online", project="approved", entity="team", private_project_approved=True)
     evaluation().validate_evaluation_inputs(value, data, "validation", require_credentials=False)
     with pytest.raises(ValueError, match="credentials"):
+        evaluation().validate_evaluation_inputs(value, data, "validation")
+
+
+@pytest.mark.parametrize("record_separator", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("trailing_separator", [False, True], ids=["no-final-lf", "final-lf"])
+def test_evaluation_validator_preserves_literal_unicode_evidence(tmp_path, record_separator, trailing_separator):
+    value = config()
+    data = tmp_path / "data"
+    expected = prepared_unicode(data, value, record_separator, trailing_separator)
+    rows, identities, _, _ = evaluation().validate_evaluation_inputs(value, data, "validation")
+    assert rows == expected["validation"]
+    from policy_trace_monitor.train import file_hash
+    assert identities["split"] == file_hash(data / "validation.jsonl")
+
+
+def test_evaluation_validator_rejects_interior_blank_record_with_matching_hash(tmp_path):
+    value = config()
+    data = tmp_path / "data"
+    manifest = prepared(data, value)
+    path = data / "validation.jsonl"
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\n\n", 1))
+    from policy_trace_monitor.train import file_hash
+    manifest["split_sha256"]["validation"] = file_hash(path)
+    (data / "split_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="invalid_prepared_rows"):
         evaluation().validate_evaluation_inputs(value, data, "validation")
 
 

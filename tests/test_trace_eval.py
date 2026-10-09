@@ -172,6 +172,44 @@ def test_cli_writes_real_coverage_without_mutating_source(case, tmp_path, capsys
     assert source.read_bytes() == original
 
 
+@pytest.mark.parametrize("record_separator", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("trailing_separator", [False, True], ids=["no-final-lf", "final-lf"])
+def test_case_preparation_preserves_literal_unicode_evidence(case, tmp_path, record_separator, trailing_separator):
+    text = "Keep a\u0085b\u2028c\u2029d exactly."
+    case["events"][0]["content"] = text
+    case["events"][2]["result"]["text"] = text
+    case["requirements"][1]["text"] = text
+    other = deepcopy(case)
+    other["case_id"] = "unicode-variant"
+    other["provenance"].update(kind="constructed_variant", variant_of=case["case_id"])
+    content = record_separator.join(json.dumps(c, ensure_ascii=False) for c in (case, other))
+    if trailing_separator:
+        content += record_separator
+    source = tmp_path / "cases.jsonl"
+    source.write_bytes(content.encode("utf-8"))
+    output = tmp_path / "projection"
+    result = module().prepare_cases(source, output)
+    assert result["cases"] == 2 and result["binary_records"] == 4
+    inputs = [json.loads(line) for line in (output / "model_inputs.jsonl").read_text().split("\n") if line]
+    assert all(item["events"] == case["events"] for item in inputs)
+    assert all(item["requirements"] == case["requirements"] for item in inputs)
+    projected = [json.loads(line) for line in (output / "binary.jsonl").read_text().split("\n") if line]
+    assert all(json.loads(item["trajectory"])["events"] == case["events"] for item in projected)
+    assert {item["policy"] for item in projected} == {case["requirements"][0]["text"], text}
+    from policy_trace_monitor.train import file_hash
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["input_sha256"] == file_hash(source)
+
+
+def test_case_preparation_rejects_interior_blank_record_before_writing(case, tmp_path):
+    source = tmp_path / "cases.jsonl"
+    source.write_text(json.dumps(case) + "\n\n" + json.dumps(case) + "\n")
+    output = tmp_path / "output"
+    with pytest.raises(ValueError, match="invalid_cases_file"):
+        module().prepare_cases(source, output)
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("change", ["duplicate", "dangling_variant", "family_mismatch", "copied_trace_family"])
 def test_collection_ids_and_variant_references_checked_before_writes(case, tmp_path, change):
     other = deepcopy(case)

@@ -10,7 +10,7 @@ import time
 import uuid
 
 from . import __version__
-from .data import emit, fingerprint, Parser
+from .data import emit, fingerprint, jsonl_lines, Parser
 from .prompts import encode_pair, load_tokenizer, validate_training_identity
 from .scoring import apply_calibration, fit_calibration, score_labels
 from .splits import LABELS
@@ -130,7 +130,7 @@ def validate_evaluation_inputs(config: dict, data_dir: Path, split: str, adapter
     if file_hash(path) != manifest.get("split_sha256", {}).get(split):
         raise ValueError("split_hash_mismatch")
     try:
-        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        rows = [json.loads(line) for line in jsonl_lines(path.read_bytes())]
     except (UnicodeError, json.JSONDecodeError):
         raise ValueError("invalid_prepared_rows") from None
     if not rows or len(rows) != manifest.get("counts", {}).get(split):

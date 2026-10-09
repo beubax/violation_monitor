@@ -74,6 +74,14 @@ def write_jsonl(path: Path, records: list[dict]) -> str:
     return hashlib.sha256(content.encode()).hexdigest()
 
 
+def jsonl_lines(raw: bytes) -> list[str]:
+    """LF delimits records; Unicode separators inside JSON strings remain evidence."""
+    lines = raw.decode("utf-8").split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def prepare(config_path: Path, output_dir: Path) -> dict:
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -98,9 +106,7 @@ def prepare(config_path: Path, output_dir: Path) -> dict:
     input_path = config_path.parent / input_name
     try:
         raw = input_path.read_bytes()
-        lines = raw.decode("utf-8").split("\n")
-        if lines[-1] == "":
-            lines.pop()
+        lines = jsonl_lines(raw)
     except (OSError, UnicodeError):
         raise ValueError("input_file_unreadable") from None
     records, quarantine = [], []
