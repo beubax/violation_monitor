@@ -113,6 +113,17 @@ python -m policy_trace_monitor.evaluate --config APPROVED_EVAL_CONFIG --data-dir
 
 The latter requires separate real GPU/model authorization and locally cached pinned weights. The opt-in actual evaluation test also requires `TRACE_EXAMINER_EVALUATION_GPU_TESTS=1` and private `TRACE_EXAMINER_EVAL_CONFIG`, `TRACE_EXAMINER_EVAL_DATA`, `TRACE_EXAMINER_EVAL_OUTPUT` paths. It remains explicitly skipped locally. See the runbook for approved remote flags and persistence/restart rules.
 
+## Independent full-trace cases
+
+`validate_case`, `case_inputs` and `project_binary_cases` in `policy_trace_monitor.trace_eval` validate private support-workflow evidence, exclude gold from inputs, and project each established requirement separately. A violation of one rule never supplies another rule's label. Insufficient-evidence cases are excluded from binary scoring and coverage is recorded.
+
+```bash
+uv run pytest tests/test_trace_eval.py -q
+uv run python -m policy_trace_monitor.trace_eval --cases artifacts/trace_eval/cases-v1.jsonl --output-dir artifacts/trace_eval/NEW_PROJECTION
+```
+
+The initial private collection has 20 provisional constructed cases in 5 families, 0 human-reviewed cases and 0 locked test cases. Its 33/40 binary projections are development artifacts, not inference results. The [annotation guide](reports/trace-annotation-guide.md) defines the schema, review gate and approximately 40/160 family-grouped partition targets for 200 reviewed cases. Transfer inference requires a separate workflow retaining the original adapter's training identity and the independent target's identity; the existing frozen PolicyGuardBench evaluator is unchanged.
+
 ## First-version deliverables
 
 - A reproducible dataset audit and leakage-aware split manifest.
