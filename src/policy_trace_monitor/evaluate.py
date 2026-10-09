@@ -52,10 +52,12 @@ def validate_adapter(adapter: Path, config: dict) -> dict:
     return manifest
 
 
-def selection_identity(config: dict, manifest: dict, adapter: Path | None) -> dict:
+def selection_identity(config: dict, manifest: dict, adapter: Path | None, *, manifest_sha256: str) -> dict:
     return {"model": fingerprint([config["model_id"], config["model_revision"]]),
             "dataset": config["dataset_fingerprint"], "prompt": config["prompt_fingerprint"], "scoring": SCORING_ID,
             "adapter": file_hash(adapter / ("adapter_manifest.json" if (adapter / "adapter_manifest.json").exists() else "complete.json")) if adapter else "untouched_base",
+            "manifest": manifest_sha256, "split_train": manifest.get("split_sha256", {}).get("train"),
+            "split_test": manifest.get("split_sha256", {}).get("test"),
             "validation": manifest.get("split_sha256", {}).get("validation"),
             "selection_config": fingerprint({key: config[key] for key in ("max_length", "seed", "max_fpr")})}
 
@@ -112,9 +114,14 @@ def validate_evaluation_inputs(config: dict, data_dir: Path, split: str, adapter
         raise ValueError("dataset_fingerprint_mismatch")
     if manifest.get("seed") != 42 or manifest.get("target_ratios") != SETTINGS["split_targets"] or manifest.get("overlap") != {"example_ids": 0, "trajectory_group_ids": 0}:
         raise ValueError("dataset_split_contract_mismatch")
+    manifest_sha256 = file_hash(data_dir / "split_manifest.json")
     if adapter is not None:
-        validate_adapter(adapter, config)
-    identity = selection_identity(config, manifest, adapter)
+        original = validate_adapter(adapter, config)["fingerprints"]
+        expected = {"manifest": manifest_sha256, "split_train": manifest.get("split_sha256", {}).get("train"),
+                    "split_validation": manifest.get("split_sha256", {}).get("validation")}
+        if any(original.get(key) != value for key, value in expected.items()):
+            raise ValueError("adapter_partition_mismatch")
+    identity = selection_identity(config, manifest, adapter, manifest_sha256=manifest_sha256)
     bundle = validate_frozen(config, calibration, identity) if split == "test" else None
     if split == "validation" and calibration is not None:
         raise ValueError("validation_fits_own_calibration")
@@ -141,7 +148,7 @@ def validate_evaluation_inputs(config: dict, data_dir: Path, split: str, adapter
     train_counts = manifest.get("label_counts", {}).get("train", {})
     if set(train_counts) != LABELS or any(type(n) is not int or n <= 0 for n in train_counts.values()):
         raise ValueError("training_majority_counts_required")
-    identities = {**identity, "config": fingerprint(config), "manifest": file_hash(data_dir / "split_manifest.json"),
+    identities = {**identity, "config": fingerprint(config),
                   "split": file_hash(path), "split_name": split, "calibration": file_hash(calibration) if calibration else None}
     return rows, identities, manifest, bundle
 
@@ -354,7 +361,8 @@ def run_evaluation(config: dict, data_dir: Path, split: str, output_dir: Path, a
         predictions = join_predictions(eligible, scores, lengths)
         majority = int(dataset["label_counts"]["train"]["violation"] > dataset["label_counts"]["train"]["no_violation"])
         if split == "validation":
-            bundle = {**select_validation(predictions, config), "identities": selection_identity(config, dataset, adapter),
+            bundle = {**select_validation(predictions, config),
+                      "identities": selection_identity(config, dataset, adapter, manifest_sha256=identities["manifest"]),
                       "fit_split": "validation", "majority_label": majority}
             bundle["selection_identity"] = fingerprint(bundle)
         elif bundle["majority_label"] != majority:

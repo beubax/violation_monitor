@@ -159,6 +159,65 @@ def test_final_export_manifest_verifies_files_and_base(tmp_path):
         evaluation().validate_adapter(directory, value)
 
 
+def test_adapter_validation_rejects_replacing_validation_with_training_rows(tmp_path):
+    module = evaluation()
+    from policy_trace_monitor.train import complete_adapter, validate_training_inputs
+    value = config()
+    data = tmp_path / "data"
+    manifest = prepared(data, value)
+    _, original = validate_training_inputs(training_config(True), data)
+    directory = tmp_path / "training-run/final_adapter"
+    directory.mkdir(parents=True)
+    (directory / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": value["model_id"]}))
+    (directory / "adapter_model.safetensors").write_bytes(b"constructed integrity fixture, not model weights")
+    complete_adapter(directory, original, 20)
+    (directory.parent / "run_manifest.json").write_text(json.dumps({"fingerprints": original, "status": "complete"}))
+    assert module.validate_evaluation_inputs(value, data, "validation", adapter=directory)[0][0]["example_id"].startswith("validation")
+    (data / "validation.jsonl").write_bytes((data / "train.jsonl").read_bytes())
+    manifest["split_sha256"]["validation"] = module.file_hash(data / "validation.jsonl")
+    (data / "split_manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="adapter_partition_mismatch"):
+        module.validate_evaluation_inputs(value, data, "validation", adapter=directory)
+
+
+def test_frozen_test_rejects_replacing_test_with_training_rows_before_access(tmp_path, monkeypatch):
+    module = evaluation()
+    value = config()
+    data = tmp_path / "data"
+    manifest = prepared(data, value)
+    path = data / "test.jsonl"
+    path.write_text((data / "validation.jsonl").read_text().replace("validation", "test"))
+    manifest["split_sha256"]["test"] = module.file_hash(path)
+    manifest["counts"]["test"] = 2
+    manifest["label_counts"]["test"] = {"violation": 1, "no_violation": 1}
+    (data / "split_manifest.json").write_text(json.dumps(manifest))
+    _, original, _, _ = module.validate_evaluation_inputs(value, data, "validation")
+    bundle = {**module.select_validation(predictions(), value),
+              "identities": module.selection_identity(value, manifest, None, manifest_sha256=original["manifest"]),
+              "fit_split": "validation", "majority_label": 0}
+    bundle["selection_identity"] = module.fingerprint(bundle)
+    previous = tmp_path / "baseline-validation"
+    previous.mkdir()
+    calibration = previous / "calibration.json"
+    calibration.write_text(json.dumps(bundle))
+    (previous / "run_manifest.json").write_text(json.dumps({"status": "complete", "fingerprints": original,
+        "files": {"calibration.json": module.file_hash(calibration)}}))
+    value.update(model_selection_approved=True, frozen_selection={"calibration_sha256": module.file_hash(calibration),
+                                                                 "selection_identity": bundle["selection_identity"]})
+    assert module.validate_evaluation_inputs(value, data, "test", calibration=calibration)[0][0]["example_id"].startswith("test")
+    path.write_bytes((data / "train.jsonl").read_bytes())
+    manifest["split_sha256"]["test"] = module.file_hash(path)
+    (data / "split_manifest.json").write_text(json.dumps(manifest))
+    real_safe_file = module.safe_file
+    def prohibit_test_access(candidate):
+        if candidate == path:
+            pytest.fail("partition change must be rejected before accessing test rows")
+        real_safe_file(candidate)
+    monkeypatch.setattr(module, "safe_file", prohibit_test_access)
+    with pytest.raises(ValueError, match="frozen_selection_identity_mismatch"):
+        module.validate_evaluation_inputs(value, data, "test", calibration=calibration)
+
+
 def test_frozen_bundle_is_bound_to_validation_candidate_and_approval(tmp_path):
     module = evaluation()
     value = config()
@@ -171,7 +230,8 @@ def test_frozen_bundle_is_bound_to_validation_candidate_and_approval(tmp_path):
     manifest["counts"]["test"] = 2
     manifest["label_counts"]["test"] = {"violation": 1, "no_violation": 1}
     (data / "split_manifest.json").write_text(json.dumps(manifest))
-    bundle = {**module.select_validation(predictions(), value), "identities": module.selection_identity(value, manifest, None),
+    bundle = {**module.select_validation(predictions(), value),
+              "identities": module.selection_identity(value, manifest, None, manifest_sha256=module.file_hash(data / "split_manifest.json")),
               "fit_split": "validation", "majority_label": 0}
     bundle["selection_identity"] = module.fingerprint(bundle)
     previous = tmp_path / "validation-run"
