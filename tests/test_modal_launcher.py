@@ -1,0 +1,227 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from datetime import date
+
+import pytest
+
+from test_job_bundle import launcher, ROOT
+from test_train import checkpoint, config, prepared
+
+
+def approved():
+    value = json.loads((ROOT / "configs/modal.json").read_text())
+    value.update(launch_approved=True, resources_approved=True, data_approved=True,
+                 model_download_approved=True, single_writer_confirmed=True, budget_approved=True,
+                 account="operator-confirmed-fixture", profile="fixture", environment="fixture",
+                 data_volume="fixture-data", checkpoint_volume="fixture-checkpoints",
+                 purpose="local validator fixture", remaining_envelope_usd=20,
+                 gpu_rate_usd_per_hour=.8, other_cost_allowance_usd=2, rates_checked_at=date.today().isoformat())
+    return value
+
+
+def test_default_config_fails_closed_without_importing_modal():
+    module = launcher()
+    with pytest.raises(ValueError, match="approval"):
+        module.validate_launch(json.loads((ROOT / "configs/modal.json").read_text()))
+
+
+@pytest.mark.parametrize("key,value", [("account", None), ("data_volume", None), ("timeout", 1801),
+    ("max_starts", 4), ("retries", 1), ("gpu", "A100"), ("image", "pytorch/pytorch:latest"),
+    ("single_writer_confirmed", False), ("remaining_envelope_usd", 0)])
+def test_unresolved_or_unbounded_launch_rejected(key, value):
+    settings = approved()
+    settings[key] = value
+    with pytest.raises(ValueError):
+        launcher().validate_launch(settings)
+
+
+@pytest.mark.parametrize("value", ["../test", "/test", ".hidden", "train/../test", "a\\b", ""])
+def test_remote_paths_fail_closed(value):
+    with pytest.raises(ValueError, match="unsafe"):
+        launcher().safe_subdir(value)
+
+
+def test_import_help_version_and_default_never_import_modal():
+    code = "import runpy, sys; sys.modules['modal'] = None; sys.argv = ['launcher']; runpy.run_path('scripts/modal_launcher.py', run_name='__main__')"
+    for tail in ([], ["--help"], ["--version"], ["--unknown"]):
+        actual = code.replace("['launcher']", repr(["launcher", *tail]))
+        result = subprocess.run([sys.executable, "-c", actual], cwd=ROOT, capture_output=True, text=True)
+        assert result.returncode == (2 if tail == ["--unknown"] else 0), result.stdout + result.stderr
+        assert "Traceback" not in result.stdout + result.stderr
+
+
+def test_attempt_ledger_stays_outside_output_and_exhausts_before_loading(tmp_path):
+    module = launcher()
+    value = config(True)
+    value["tracking"]["run_id"] = "stable"
+    data = tmp_path / "data"
+    prepared(data, value)
+    output = tmp_path / "runs/stable"
+    control = tmp_path / "control/stable.json"
+    commits = []
+    attempt = module.prepare_training_attempt(value, data, output, control, 3, lambda: commits.append(1))
+    assert attempt["resume_from"] is None and attempt["starts"] == 1
+    assert not output.exists() and json.loads(control.read_text())["starts"] == 1 and commits == [1]
+    control.write_text(json.dumps({**json.loads(control.read_text()), "starts": 3}))
+    with pytest.raises(ValueError, match="start_budget"):
+        module.prepare_training_attempt(value, data, output, control, 3, lambda: commits.append(1))
+    assert commits == [1]
+
+
+def test_attempt_selects_newest_verified_and_rejects_nonempty_without_checkpoint(tmp_path):
+    module = launcher()
+    from policy_trace_monitor.train import validate_training_inputs
+    value = config(True)
+    value["tracking"]["run_id"] = "stable"
+    data = tmp_path / "data"
+    prepared(data, value)
+    _, fingerprints = validate_training_inputs(value, data)
+    output = tmp_path / "runs/stable"
+    module.prepare_training_attempt(value, data, output, tmp_path / "control/stable.json", 3, lambda: None)
+    output.mkdir(parents=True)
+    (output / "run_manifest.json").write_text(json.dumps({"run_id": "stable", "fingerprints": fingerprints, "status": "running"}))
+    with pytest.raises(ValueError, match="verified_checkpoint"):
+        module.prepare_training_attempt(value, data, output, tmp_path / "control/stable.json", 3, lambda: None)
+    checkpoint(output / "checkpoint-10", fingerprints)
+    checkpoint(output / "checkpoint-20", fingerprints, 20)
+    checkpoint(output / "checkpoint-30", fingerprints, 30)
+    (output / "checkpoint-30/optimizer.pt").write_bytes(b"corruption")
+    actual = module.prepare_training_attempt(value, data, output, tmp_path / "control/stable.json", 3, lambda: None)
+    assert actual["resume_from"] == output / "checkpoint-20"
+
+
+def test_completed_attempt_returns_result_without_count_or_loading(tmp_path):
+    module = launcher()
+    from policy_trace_monitor.train import validate_training_inputs
+    value = config(True)
+    value["tracking"]["run_id"] = "stable"
+    data = tmp_path / "data"
+    prepared(data, value)
+    _, fingerprints = validate_training_inputs(value, data)
+    output = tmp_path / "runs/stable"
+    output.mkdir(parents=True)
+    result = {"status": "complete", "run_id": "stable", "global_step": 20}
+    (output / "run_manifest.json").write_text(json.dumps({"run_id": "stable", "fingerprints": fingerprints, "status": "complete", "result": result}))
+    actual = module.prepare_training_attempt(value, data, output, tmp_path / "control/stable.json", 3, lambda: pytest.fail("commit on completed run"))
+    assert actual["result"] == result and not (tmp_path / "control").exists()
+
+
+def test_scoped_upload_sources_never_read_test_and_require_approval(tmp_path):
+    module = launcher()
+    value = config(True)
+    data = tmp_path / "data"
+    prepared(data, value)
+    (data / "test.jsonl").symlink_to(tmp_path / "never-read")
+    assert [path.name for path in module.training_upload_files(value, data, True)] == ["train.jsonl", "validation.jsonl", "split_manifest.json"]
+    with pytest.raises(ValueError, match="approval"):
+        module.training_upload_files(value, data, False)
+
+
+def test_actual_sdk_lazy_definition_does_not_build_or_resolve_resources(tmp_path):
+    pytest.importorskip("modal")
+    module = launcher()
+    bundle = tmp_path / "bundle"
+    module.stage_bundle(ROOT, bundle)
+    app, function, volumes = module.create_app(approved(), bundle)
+    assert app.app_id is None and not function._is_hydrated
+    assert set(volumes) == {"/data", "/checkpoints"}
+
+
+def test_ledger_commit_failure_prevents_attempt_and_preserves_start_count(tmp_path):
+    value = config(True)
+    value["tracking"]["run_id"] = "stable"
+    data = tmp_path / "data"
+    prepared(data, value)
+    control = tmp_path / "control/stable.json"
+    def failed_commit():
+        raise OSError("private dependency details")
+    with pytest.raises(OSError):
+        launcher().prepare_training_attempt(value, data, tmp_path / "runs/stable", control, 3, failed_commit)
+    assert json.loads(control.read_text())["starts"] == 1
+    assert not (tmp_path / "runs/stable").exists()
+
+
+def test_attempt_rejects_symlinked_metrics_before_reusing_checkpoint(tmp_path):
+    from policy_trace_monitor.train import validate_training_inputs
+    value = config(True)
+    value["tracking"]["run_id"] = "stable"
+    data = tmp_path / "data"
+    prepared(data, value)
+    module = launcher()
+    output, control = tmp_path / "runs/stable", tmp_path / "control/stable.json"
+    module.prepare_training_attempt(value, data, output, control, 3, lambda: None)
+    _, fingerprints = validate_training_inputs(value, data)
+    checkpoint(output / "checkpoint-10", fingerprints)
+    (output / "run_manifest.json").write_text(json.dumps({"run_id": "stable", "fingerprints": fingerprints, "status": "running"}))
+    (output / "metrics.jsonl").symlink_to(tmp_path / "private")
+    with pytest.raises(ValueError, match="unsafe"):
+        module.prepare_training_attempt(value, data, output, control, 3, lambda: None)
+    assert json.loads(control.read_text())["starts"] == 1
+
+
+def test_preflight_runs_without_modal_and_unknown_flags_are_sanitized(tmp_path, capsys):
+    module = launcher()
+    value = config(True)
+    data = tmp_path / "data"
+    prepared(data, value)
+    launch_path, config_path = tmp_path / "launch.json", tmp_path / "train.json"
+    launch_path.write_text(json.dumps(approved()))
+    config_path.write_text(json.dumps(value))
+    args = ["preflight", "--launch-config", str(launch_path), "--config-path", str(config_path),
+            "--data-dir", str(data), "--data-subdir", "approved/train", "--run-id", "stable", "--launch-approved"]
+    previous = sys.modules.get("modal", "missing")
+    sys.modules["modal"] = None
+    try:
+        assert module.main(args) == 0
+    finally:
+        if previous == "missing":
+            del sys.modules["modal"]
+        else:
+            sys.modules["modal"] = previous
+    assert "remote_unverified" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as raised:
+        module.main(args + ["--typo-secret", "PRIVATE_VALUE"])
+    output = capsys.readouterr()
+    assert raised.value.code == 2 and "PRIVATE_VALUE" not in output.out + output.err
+
+
+def test_public_model_download_is_pinned_safetensors_only_and_committed(tmp_path, monkeypatch):
+    pytest.importorskip("huggingface_hub")
+    import huggingface_hub
+    captured = []
+    def download(**kwargs):
+        captured.append(kwargs)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+    commits = []
+    launcher().download_public_model(config(True), tmp_path / "cache", lambda: commits.append(1))
+    assert captured[0]["repo_id"] == "Qwen/Qwen3-4B-Instruct-2507"
+    assert captured[0]["revision"] == "cdbee75f17c01a7cc42f958dc650907174af0554"
+    assert captured[0]["token"] is False and captured[0]["max_workers"] == 2
+    assert "*.safetensors" in captured[0]["allow_patterns"]
+    assert not any(pattern.endswith((".bin", ".py", ".pt")) for pattern in captured[0]["allow_patterns"])
+    assert commits == [1]
+
+
+def test_remote_runtime_preflight_refuses_cpu_before_assets(tmp_path):
+    pytest.importorskip("torch")
+    import torch
+    if torch.cuda.is_available():
+        pytest.skip("CPU refusal test requires CPU host")
+    with pytest.raises(ValueError, match="cuda"):
+        launcher().remote_runtime_preflight()
+
+
+def test_result_recognizes_pinned_sdk_pending_exception(tmp_path, monkeypatch, capsys):
+    modal = pytest.importorskip("modal")
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps({"app_id": "ap-fixture", "call_id": "fc-fixture", "profile": "fixture", "environment": "fixture"}))
+    class Pending:
+        def get(self, timeout):
+            assert timeout == 0
+            raise modal.exception.TimeoutError()
+    monkeypatch.setattr(modal.FunctionCall, "from_id", lambda identity: Pending())
+    assert launcher().main(["result", "--receipt", str(receipt)]) == 0
+    assert 'status: "pending"' in capsys.readouterr().out

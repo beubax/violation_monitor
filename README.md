@@ -78,6 +78,18 @@ Tracking defaults to explicit offline mode. Every restart writes a distinct actu
 
 Only W&B runs in a bounded spawned worker; initialization/shutdown timeouts, queue overflow and tracking errors are sanitized into the local manifest. They cannot erase local metrics or checkpoints. Disk and persistence failures remain fatal. The optional no-argument `persist` callback lets Modal commit closed files after checkpoint saves, periodic metrics and final export. One writer per run is required; local files do not provide a distributed Volume lock. Peak GPU allocation/reservation and measured per-segment throughput are recorded; unavailable utilization is marked explicitly.
 
+## Approved Modal execution
+
+The [jobs runbook](reports/jobs-runbook.md) documents the local launcher, scoped upload, detached call receipts, restart ledger, spend assumptions and pending real smoke. Modal SDK/CLI 1.6.1 is locked in the `cloud` extra. Import/help/default execution and local staging/preflight do not import Modal or build/provision anything:
+
+```bash
+uv sync --locked --extra cloud
+uv run --extra cloud python scripts/modal_launcher.py
+uv run --extra cloud python scripts/modal_launcher.py --help
+```
+
+Launch uses `python scripts/modal_launcher.py launch` with explicit approvals and resolved existing account/profile/environment/Volumes/budget, rather than the earlier `modal run ...::main` proposal. Data upload requires a separate flag and includes only train, validation and manifest. The image uses the pinned official CUDA base, an explicit Python 3.12 interpreter and frozen training/CUDA/scoring/cloud dependencies. Public pinned weights are downloaded only inside the approved bounded remote job to a private committed cache, before local-only loaders run. No image/cloud/GPU verification has been performed. Evaluation launch remains guarded until its real backend and scoped validation exist.
+
 ## First-version deliverables
 
 - A reproducible dataset audit and leakage-aware split manifest.
