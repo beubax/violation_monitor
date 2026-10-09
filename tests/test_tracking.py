@@ -93,6 +93,30 @@ def ready_then_hung_worker(events, responses, init_args):
     threading.Event().wait()
 
 
+def killed_during_finish_worker(events, responses, init_args):
+    import os
+    import signal
+    responses.put({"ready": True})
+    while True:
+        operation, payload = events.get()
+        if operation == "finish":
+            os.kill(os.getpid(), signal.SIGTERM)
+
+
+def test_worker_killed_during_finish_records_outage_and_retains_local_metrics(tmp_path, monkeypatch):
+    monkeypatch.setattr(tracking(), "_sdk_worker", killed_during_finish_worker)
+    recorder = tracking().Recorder(tmp_path, {"mode": "offline"}, {"run_id": "identity", "segments": []})
+    process = recorder.sdk_process
+    assert process is not None and process.is_alive()
+    recorder.log({"loss": 1.}, 10)
+    recorder.finish()
+    assert process.exitcode is not None and process.exitcode < 0
+    assert recorder.sdk_process is None
+    manifest = json.loads((tmp_path / "run_manifest.json").read_text())
+    assert manifest.get("tracking_errors", []) == [{"operation": "finish", "type": "WorkerExited"}]
+    assert json.loads((tmp_path / "metrics.jsonl").read_text())["optimizer_step"] == 10
+
+
 def test_sdk_failure_is_recorded_without_losing_local_metrics(tmp_path, monkeypatch):
     monkeypatch.setattr(tracking(), "_sdk_worker", unavailable_worker)
     recorder = tracking().Recorder(tmp_path, {"mode": "offline", "project": "unit"}, {"run_id": "identity", "segments": []})

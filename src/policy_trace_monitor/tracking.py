@@ -187,5 +187,7 @@ class Recorder:
                     response = None
                 if response:
                     self.failure(response["operation"], response["type"])
+                elif self.sdk_process.exitcode:
+                    self.failure("finish", "WorkerExited")
                 self.stop_worker()
         self.save_manifest()
