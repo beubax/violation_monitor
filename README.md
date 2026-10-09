@@ -1,14 +1,14 @@
 # Trace Examiner
 
-A research experiment testing whether QLoRA SFT improves policy-violation detection over an instruction-model baseline. The first version uses PolicyGuardBench and trains Qwen3-4B-Instruct-2507 on Hugging Face Jobs.
+A research experiment testing whether QLoRA SFT improves policy-violation detection over an instruction-model baseline. The first version uses PolicyGuardBench and trains Qwen3-4B-Instruct-2507 on Modal.
 
 Start with [the design and implementation specification](SPEC.md).
 
-The [implementation plan](PLAN.md) covers data, training, offline batch evaluation, and W&B experiment tracking through bounded HF Jobs, including execution gates and persistent checkpoints. V1 does not require an API. A vLLM deployment is a later serving experiment, subject to scoring-parity and capacity checks.
+The [implementation plan](PLAN.md) covers data, training, offline batch evaluation, and W&B experiment tracking through bounded Modal GPU jobs, including execution gates and persistent checkpoints. V1 does not require an API. A vLLM deployment is a later serving experiment, subject to scoring-parity and capacity checks.
 
 ## Current status
 
-Design only. No data has been downloaded, models trained, infrastructure provisioned, or application code implemented.
+Implementation in progress. No training data has been downloaded, models trained, or infrastructure provisioned. Public metadata checks and local code/test development do not establish experiment results.
 
 ## First-version deliverables
 
