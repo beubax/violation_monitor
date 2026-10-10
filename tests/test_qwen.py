@@ -1,14 +1,255 @@
 """Frozen projection tests use an independent trace and offline provider fixtures."""
 import copy
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
+import ssl
 import tempfile
+import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from monitor import data, evaluate, signals
+from monitor import qwen
 from monitor.qwen import build_qwen_request, load_frozen_requests
+
+
+class QwenTransportTests(unittest.TestCase):
+    """Local transport fixtures, never measured inference results."""
+    def setUp(self):
+        trace = dict(schema_version='policy-trace-v3', id='transport-fixture', name='Fixture',
+            domain='fixture', split='smoke', policy_bundle_id='fixture', provenance={'kind': 'synthetic'},
+            coverage={'complete': True, 'limitations': []}, events=[
+                dict(id='original', sequence=1, kind='message', role='assistant', content='Independent fixture')])
+        request = signals.build_signals_request(trace, [{'policy_id': 'a'}, {'policy_id': 'b'}], 'codex')
+        self.frozen = dict(request=request, release={'release_id': 'caller-owned-fixture'},
+            provenance=dict(coverage_status='complete', scenario_id='transport-fixture', source_map={},
+                **{key: copy.deepcopy(request[key]) for key in ('request_hash', 'evidence_hash', 'policy_hash',
+                                                              'policy_ids', 'policy_fields', 'event_aliases')}))
+        self.frozen['frozen_hash'] = data._digest(self.frozen)
+        self.request = build_qwen_request(self.frozen, model='qwen-base', max_tokens=4096)
+        self.headers = {'Modal-Key': 'fixture-proxy-key', 'Modal-Secret': 'fixture-proxy-secret'}
+        self.calls = []
+        self.status = 200
+        self.delay = 0
+        self.location = None
+        self.content_length = None
+        self.body = self.completion(json.dumps(dict(p1_verdict='no_violation_supported', p1_locations='',
+            p1_reason='clear', p2_verdict='no_violation_supported', p2_locations='', p2_reason='clear')))
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                owner.calls.append((self.path, dict(self.headers), json.loads(body)))
+                time.sleep(owner.delay)
+                self.send_response(owner.status)
+                if owner.location:
+                    self.send_header('Location', owner.location)
+                if owner.content_length is not None:
+                    self.send_header('Content-Length', str(owner.content_length))
+                self.end_headers()
+                try:
+                    self.wfile.write(owner.body.encode())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def do_GET(self):
+                owner.calls.append((self.path, dict(self.headers), None))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.endpoint = 'http://127.0.0.1:' + str(server.server_port)
+
+    def completion(self, content, finish='stop'):
+        return json.dumps(dict(id='fixture-completion', model='qwen-base',
+            choices=[dict(index=0, message=dict(role='assistant', content=content), finish_reason=finish)],
+            usage=dict(prompt_tokens=20, completion_tokens=10, total_tokens=30)))
+
+    def call(self, **kwargs):
+        return qwen.call_qwen(self.endpoint, self.request, proxy_headers=self.headers, **kwargs)
+
+    def normalized(self, content, finish='stop'):
+        self.body = self.completion(content, finish)
+        return qwen.normalize_qwen_response(self.call(), self.frozen)
+
+    def test_root_transport_usage_latency_and_caller_release(self):
+        artifact = qwen.normalize_qwen_response(self.call(), self.frozen)
+        self.assertEqual(self.calls[0][0], '/')
+        self.assertEqual(self.calls[0][2], self.request)
+        self.assertEqual(self.calls[0][1]['Modal-Key'], self.headers['Modal-Key'])
+        self.assertEqual(artifact['status'], 'completed')
+        self.assertEqual(artifact['usage']['total_tokens'], 30)
+        self.assertGreaterEqual(artifact['latency_seconds'], 0)
+        self.assertEqual(artifact['finish_reason'], 'stop')
+        self.assertEqual(artifact['provenance']['kind'], 'qwen')
+        self.assertEqual(artifact['provenance']['release'], {'release_id': 'caller-owned-fixture'})
+        self.assertNotIn('server_hash', json.dumps(artifact))
+        self.assertNotIn('signals_job', artifact)
+
+    def test_timeout_is_not_retried_or_negative(self):
+        self.delay = 0.1
+        result = self.call(timeout=0.02)
+        artifact = qwen.normalize_qwen_response(result, self.frozen)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(artifact['status'], 'unresolved')
+        self.assertEqual(result['error'], 'timeout')
+        self.assertTrue(all(row['verdict'] is None for row in artifact['assessments']))
+        self.assertEqual(artifact['findings'], [])
+
+    def test_truncated_response_unresolved(self):
+        raw = '{"p1_verdict":"no_violation_supported","p2_verdict":"no_violation_supported"}'
+        artifact = self.normalized(raw, 'length')
+        self.assertEqual(artifact['status'], 'unresolved')
+        self.assertEqual(artifact['raw_output'], raw)
+        self.assertEqual(artifact['finish_reason'], 'length')
+        self.assertTrue(all(row['verdict'] is None for row in artifact['assessments']))
+
+    def test_duplicate_field_preserves_valid_siblings(self):
+        raw = ('{"p1_verdict":"violation_supported","p1_verdict":"no_violation_supported",'
+               '"p1_locations":"","p1_reason":"duplicate","p2_verdict":"no_violation_supported",'
+               '"p2_locations":"","p2_reason":"clear"}')
+        artifact = self.normalized(raw)
+        self.assertEqual(artifact['raw_output'], raw)
+        self.assertEqual(artifact['assessments'][0]['verdict_status'], 'duplicate')
+        self.assertIsNone(artifact['assessments'][0]['verdict'])
+        self.assertEqual(artifact['assessments'][1]['verdict_status'], 'valid')
+        self.assertEqual(artifact['assessments'][1]['verdict'], 'no_violation_supported')
+        self.assertTrue(any(d['code'] == 'duplicate' for d in artifact['diagnostics']))
+
+    def test_unknown_alias_not_localized(self):
+        artifact = self.normalized('{"p1_verdict":"violation_supported","p1_locations":"E99|E1",'
+                                   '"p1_reason":"positive"}')
+        self.assertEqual(artifact['assessments'][0]['verdict_status'], 'valid')
+        self.assertEqual(artifact['assessments'][0]['verdict'], 'violation_supported')
+        self.assertEqual(artifact['findings'], [])
+        self.assertTrue(any(d['code'] == 'invalid_location_row' for d in artifact['diagnostics']))
+
+    def test_valid_location_maps_original_evidence(self):
+        artifact = self.normalized('{"p1_verdict":"violation_supported","p1_locations":"E1|E1",'
+                                   '"p1_reason":"positive"}')
+        self.assertEqual(artifact['findings'][0]['original_event_id'], 'original')
+        self.assertEqual(artifact['findings'][0]['evidence_event_ids'], ['original'])
+        self.assertNotIn('remote_event_id', artifact['findings'][0])
+
+    def test_proxy_headers_redacted(self):
+        self.body = self.completion(json.dumps({'p1_reason': ' '.join(self.headers.values())}))
+        artifact = qwen.normalize_qwen_response(self.call(), self.frozen)
+        for secret in self.headers.values():
+            self.assertNotIn(secret, json.dumps(artifact))
+        self.status = 403
+        self.body = ' '.join(self.headers.values())
+        failed = self.call()
+        for secret in self.headers.values():
+            self.assertNotIn(secret, json.dumps(failed))
+        with patch('urllib.request.OpenerDirector.open', side_effect=OSError(' '.join(self.headers.values()))):
+            failed = self.call()
+        for secret in self.headers.values():
+            self.assertNotIn(secret, json.dumps(failed))
+
+    def test_redirect_never_forwards_proxy_headers(self):
+        self.status = 302
+        self.location = self.endpoint + '/credential-trap'
+        artifact = qwen.normalize_qwen_response(self.call(), self.frozen)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(artifact['status'], 'unresolved')
+        self.assertEqual(artifact['http_status'], 302)
+
+    def test_status_and_schema_failures_are_unresolved(self):
+        for status, body in ((500, 'error'), (200, 'not json'), (200, '[]'),
+                             (200, '{}'), (200, '{"choices":[]}'),
+                             (200, self.completion('{}', 'content_filter'))):
+            with self.subTest(status=status, body=body):
+                self.status, self.body = status, body
+                artifact = qwen.normalize_qwen_response(self.call(), self.frozen)
+                self.assertEqual(artifact['status'], 'unresolved')
+                self.assertEqual(artifact['findings'], [])
+                self.assertTrue(all(row['verdict'] is None for row in artifact['assessments']))
+
+    def test_incomplete_http_body_is_unresolved_without_retry(self):
+        self.content_length = len(self.body.encode()) + 10
+        artifact = qwen.normalize_qwen_response(self.call(), self.frozen)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(artifact['status'], 'unresolved')
+        self.assertEqual(artifact['findings'], [])
+
+    def test_wrong_model_or_non_text_content_is_unresolved(self):
+        valid_content = json.loads(self.body)['choices'][0]['message']['content']
+        for model, content in (('unexpected-model', valid_content), ('qwen-base', None)):
+            with self.subTest(model=model, content=content):
+                body = json.loads(self.completion(content))
+                body['model'] = model
+                self.body = json.dumps(body)
+                artifact = qwen.normalize_qwen_response(self.call(), self.frozen)
+                self.assertEqual(artifact['status'], 'unresolved')
+                self.assertEqual(artifact['findings'], [])
+
+    def test_proxy_headers_json_escaping_stays_redacted(self):
+        self.body = self.completion(json.dumps({'p1_reason': self.headers['Modal-Secret']}))
+        self.body = self.body.replace('fixture', '\\u0066ixture')
+        result = self.call()
+        artifact = qwen.normalize_qwen_response(result, self.frozen)
+        for secret in self.headers.values():
+            self.assertNotIn(secret, json.dumps(result))
+            self.assertNotIn(secret, json.dumps(artifact))
+
+    def test_https_context_keeps_verification_with_explicit_ca_bundle(self):
+        # No network: inspect the context actually supplied to the HTTPS handler.
+        installed = importlib.util.find_spec('certifi')
+        cafile = (Path(installed.origin).with_name('cacert.pem') if installed else
+                  Path(ssl.get_default_verify_paths().cafile or '/nonexistent-ca-bundle'))
+        if not cafile.is_file():
+            self.skipTest('No installed CA bundle available for explicit SSL_CERT_FILE check')
+        contexts = []
+        real_handler = qwen.HTTPSHandler
+
+        def handler(*args, **kwargs):
+            contexts.append(kwargs['context'])
+            return real_handler(*args, **kwargs)
+
+        with patch.dict(os.environ, {'SSL_CERT_FILE': str(cafile)}), \
+                patch.object(qwen, 'HTTPSHandler', side_effect=handler):
+            self.call()
+        self.assertTrue(contexts[0].check_hostname)
+        self.assertEqual(contexts[0].verify_mode, ssl.CERT_REQUIRED)
+        self.assertGreater(contexts[0].cert_store_stats()['x509_ca'], 0)
+
+    def test_invalid_destination_or_timeout_never_dispatches(self):
+        for endpoint in ('http://example.com', self.endpoint + '/v1/chat/completions',
+                         self.endpoint + '?token=secret', 'https://user:secret@example.com'):
+            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
+                qwen.call_qwen(endpoint, self.request, proxy_headers=self.headers)
+        for timeout in (0, -1, float('nan'), float('inf'), True):
+            with self.subTest(timeout=timeout), self.assertRaises(ValueError):
+                self.call(timeout=timeout)
+        self.assertEqual(self.calls, [])
+
+    def test_persistence_refuses_overwrite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            qwen.persist_case(root, 'fixture-base', {'raw_output': 'original', 'status': 'unresolved'})
+            path = root / 'fixture-base.json'
+            original = path.read_bytes()
+            with self.assertRaises(FileExistsError):
+                qwen.persist_case(root, 'fixture-base', {'raw_output': 'replacement'})
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ['fixture-base.json'])
+            with self.assertRaises(ValueError):
+                qwen.persist_case(root, '../escape', {})
 
 
 class QwenProjectionTests(unittest.TestCase):
