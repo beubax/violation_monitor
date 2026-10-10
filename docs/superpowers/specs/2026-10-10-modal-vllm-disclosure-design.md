@@ -1,7 +1,7 @@
 # Modal vLLM serving and disclosure monitor integration
 
 Date: 2026-10-10
-Status: Written design awaiting review. Implementation and paid deployment remain separate gates.
+Status: Design approved for implementation planning on 2026-10-10. Implementation-plan review and paid deployment remain separate gates.
 
 Deploy the trained Trace Examiner model behind an authenticated internet endpoint, then evaluate its structured retrospective judgments in the existing disclosure monitor. Serve the unchanged base model through the same engine so that the comparison isolates the adapter rather than different inference configurations.
 
