@@ -106,11 +106,24 @@ class QwenTransportTests(unittest.TestCase):
 
     def test_timeout_is_not_retried_or_negative(self):
         self.delay = 0.1
-        result = self.call(timeout=0.02)
+        # Isolate response timeout from platform certificate-loading time.
+        context = ssl.create_default_context()
+        with patch.object(qwen.ssl, 'create_default_context', return_value=context):
+            result = self.call(timeout=0.02)
         artifact = qwen.normalize_qwen_response(result, self.frozen)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(artifact['status'], 'unresolved')
         self.assertEqual(result['error'], 'timeout')
+        self.assertTrue(all(row['verdict'] is None for row in artifact['assessments']))
+        self.assertEqual(artifact['findings'], [])
+
+    def test_setup_budget_expiry_does_not_dispatch_or_infer_negative(self):
+        with patch.object(qwen.time, 'monotonic', side_effect=[100, 101, 101, 101, 101]):
+            result = self.call(timeout=0.02)
+        artifact = qwen.normalize_qwen_response(result, self.frozen)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(result['error'], 'timeout')
+        self.assertEqual(artifact['status'], 'unresolved')
         self.assertTrue(all(row['verdict'] is None for row in artifact['assessments']))
         self.assertEqual(artifact['findings'], [])
 
