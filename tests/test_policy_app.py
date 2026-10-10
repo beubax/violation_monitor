@@ -285,5 +285,134 @@ class PolicyAPITests(unittest.TestCase):
         self.assertEqual(self.http('GET', '/api/runs/original?scenario_id=s001')[0], 400)
 
 
+
+class QwenSavedAPITests(unittest.TestCase):
+    """Independent temporary artifacts only; no experiment or network execution."""
+    def setUp(self):
+        from tests import test_qwen as fixtures
+        from tests.test_qwen_evaluate import release_fixture
+        from monitor import qwen, data
+        fixture = fixtures.QwenProjectionTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.source = fixture.out
+        self.manager = app.JobManager(self.source.parent, ROOT)
+        self.application = app.create_app(self.manager)
+        self.output = self.source.parent / 'qwen-saved'
+        self.output.mkdir()
+        self.frozen, = qwen.load_frozen_requests(self.source)
+        self.release = release_fixture(self.frozen, 'https://fixture.invalid')
+        self.release.update(private_path='PRIVATE_METADATA', Authorization='PRIVATE_CREDENTIAL')
+        config = dict(endpoint='https://fixture.invalid', max_tokens=4096, temperature=0,
+                      response_format='json_schema', structured_outputs_backend='xgrammar', retries=0)
+        body = qwen.build_qwen_request(self.frozen, model='qwen-base', max_tokens=4096)
+        self.manifest = dict(schema_version='policy-qwen-run-v1', source_run=str(self.source), split='smoke',
+            source_manifest_hash=self.frozen['provenance']['manifest_hash'],
+            source_jobs_hash=self.frozen['provenance']['source_jobs_hash'], source_revision_hash=None,
+            release=self.release, release_hash=data._digest(self.release), config=config, config_hash=data._digest(config),
+            request_hashes=[data._digest({k:v for k,v in body.items() if k!='model'})],
+            frozen_hashes=[self.frozen['frozen_hash']],
+            lanes=['codex_signals','codex_qwen_base','codex_qwen_tuned'],
+            provenance_basis='caller-supplied release; inventory names are not server hash attestation')
+        evaluate._write(self.output/'manifest.json', self.manifest)
+        bound = copy.deepcopy(self.frozen); bound['release'] = self.release
+        bound['frozen_hash'] = data._digest({k:v for k,v in bound.items() if k!='frozen_hash'})
+        for lane, model in [('codex_qwen_base','qwen-base'),('codex_qwen_tuned','trace-examiner-v1')]:
+            artifact = qwen.normalize_qwen_response(dict(status='unresolved', error='timeout',
+                raw_response='PRIVATE_RAW', requested_model=model), bound)
+            (self.output/lane).mkdir()
+            evaluate._write(self.output/lane/'independent.json', artifact)
+        case = dict(scenario_id='independent',policy_ids=['chosen'],coverage_status='complete',completion=False,
+                    status='unresolved',contract_version='policy-signals-request-v5',assessments=[],findings=[],diagnostics=[])
+        score = evaluate.score_retrospective_lane(evaluate._read(self.source/'gold.json'),[case])
+        self.metrics = dict(schema_version='policy-qwen-metrics-v1', status='incomplete',
+            pipelines={lane:copy.deepcopy(score) for lane in self.manifest['lanes']},paired_changes=[],
+            manifest_hash=data._digest(self.manifest))
+        evaluate._write(self.output/'metrics.json',self.metrics)
+
+    def http(self, path):
+        return asyncio.run(request(self.application,'GET',path))
+
+    def test_three_read_only_lanes_preserve_trace_ids_and_exclude_private_artifacts(self):
+        from monitor import qwen, qwen_evaluate
+        before={p:p.read_bytes() for root in (self.source,self.output) for p in root.rglob('*') if p.is_file()}
+        with patch.object(qwen,'call_qwen',side_effect=AssertionError('reader dispatched')), \
+             patch.object(qwen_evaluate,'run_qwen_evaluation',side_effect=AssertionError('reader ran')):
+            status, view=self.http('/api/runs/qwen-saved')
+            self.assertEqual(status,200)
+            self.assertEqual(list(view['lane_metadata']),self.manifest['lanes'])
+            self.assertTrue(all(lane['retrospective'] for lane in view['lane_metadata'].values()))
+            self.assertTrue(view['read_only'])
+            self.assertEqual(view['source_run_id'],'frozen')
+            self.assertEqual(view['status'],'incomplete')
+            self.assertEqual([e['id'] for e in view['trace']['events']],['call-z','result-a','answer','tail'])
+            self.assertEqual(view['retrospective_jobs'][1]['status'],'unresolved')
+            self.assertGreater(view['pipelines']['codex_qwen_base']['coverage']['execution_gaps'],0)
+            self.assertEqual(view['pipelines']['codex_qwen_base']['final_detection']['conditional_denominator'],0)
+            self.assertIn('localization',view['pipelines']['codex_qwen_base'])
+            self.assertIn('caller-supplied',view['manifest']['provenance_basis'])
+            serialized=json.dumps(view)
+            for private in ['PRIVATE_METADATA','PRIVATE_CREDENTIAL','PRIVATE_RAW',str(self.source),'raw_response','adapter_path']:
+                self.assertNotIn(private,serialized)
+            self.assertEqual(self.http('/api/policy-bundles?run_id=qwen-saved')[0],200)
+            listing=self.http('/api/runs')[1]
+            self.assertTrue(next(row for row in listing if row['id']=='qwen-saved')['supported'])
+            self.assertEqual(self.http('/api/runs/qwen-saved/codex_qwen_base/independent.json')[0],404)
+        self.assertEqual(before,{p:p.read_bytes() for root in (self.source,self.output) for p in root.rglob('*') if p.is_file()})
+        self.assertEqual(self.manager.get_run('frozen')['manifest']['schema_version'],'policy-run-v3')
+        with self.assertRaises(ValueError):
+            self.manager._recording('qwen-saved','independent')
+
+    def test_changed_source_or_manifest_or_unknown_schema_is_rejected(self):
+        original=(self.output/'manifest.json').read_bytes()
+        for field,value in [('source_manifest_hash','bad'),('source_run','/private/secret'),
+                            ('schema_version','unknown'),('lanes',['jev'])]:
+            with self.subTest(field=field):
+                evaluate._write(self.output/'manifest.json',{**self.manifest,field:value})
+                self.assertEqual(self.http('/api/runs/qwen-saved')[0],400)
+        (self.output/'manifest.json').write_bytes(original)
+        evaluate._write(self.output/'metrics.json',{**self.metrics,'manifest_hash':'wrong'})
+        self.assertEqual(self.http('/api/runs/qwen-saved')[0],400)
+
+    def test_missing_case_is_unresolved_and_symlink_case_is_rejected(self):
+        case=self.output/'codex_qwen_base/independent.json'
+        case.unlink()
+        status,view=self.http('/api/runs/qwen-saved')
+        self.assertEqual(status,200)
+        job=next(j for j in view['retrospective_jobs'] if j['lane']=='codex_qwen_base')
+        self.assertEqual(job['status'],'unresolved')
+        self.assertEqual(job['diagnostics'][0]['code'],'missing_saved_case')
+        case.symlink_to(self.source/'manifest.json')
+        self.assertEqual(self.http('/api/runs/qwen-saved')[0],400)
+
+    def test_private_fields_inside_metrics_and_symlink_manifest_are_not_served(self):
+        score=self.metrics['pipelines']['codex_qwen_base']
+        score['coverage']['Authorization']='PRIVATE_CREDENTIAL'
+        score['pairs'][0]['raw_response']='PRIVATE_RAW'
+        evaluate._write(self.output/'metrics.json',self.metrics)
+        status,view=self.http('/api/runs/qwen-saved')
+        self.assertEqual(status,200)
+        self.assertNotIn('PRIVATE_',json.dumps(view))
+        manifest=self.output/'manifest.json'
+        manifest.unlink(); manifest.symlink_to(self.source/'manifest.json')
+        self.assertEqual(self.http('/api/runs/qwen-saved')[0],400)
+
+    def test_incomplete_archive_without_metrics_and_changed_case_binding(self):
+        (self.output/'metrics.json').unlink()
+        status,view=self.http('/api/runs/qwen-saved')
+        self.assertEqual(status,200)
+        self.assertEqual(view['status'],'incomplete')
+        self.assertIsNone(view['metrics'])
+        case=self.output/'codex_qwen_base/independent.json'
+        artifact=evaluate._read(case);artifact['provenance']['frozen_hash']='changed'
+        evaluate._write(case,artifact)
+        self.assertEqual(self.http('/api/runs/qwen-saved')[0],400)
+
+    def test_dangling_metrics_symlink_is_rejected(self):
+        metrics=self.output/'metrics.json';metrics.unlink()
+        metrics.symlink_to(self.output/'does-not-exist.json')
+        self.assertEqual(self.http('/api/runs/qwen-saved')[0],400)
+
+
 if __name__ == '__main__':
     unittest.main()
