@@ -1,7 +1,7 @@
 # Modal vLLM serving and disclosure monitor integration
 
 Date: 2026-10-10
-Status: Design approved for implementation planning on 2026-10-10. Implementation-plan review and paid deployment remain separate gates.
+Status: Implementation and a separate USD 10 serving budget approved on 2026-10-10. Pause before running any of the 24 reserved scenarios on either model, including the four smoke scenarios.
 
 Deploy the trained Trace Examiner model behind an authenticated internet endpoint, then evaluate its structured retrospective judgments in the existing disclosure monitor. Serve the unchanged base model through the same engine so that the comparison isolates the adapter rather than different inference configurations.
 
@@ -18,7 +18,7 @@ Load the base with BitsAndBytes NF4, double quantization and BF16 computation. K
 
 Pin the serving image, vLLM, BitsAndBytes and any required quantization plugin independently of the training environment. Resolve an immutable, compatible version set during implementation and record it in configuration and runtime metadata. Current vLLM documentation routes BitsAndBytes support through `vllm-bnb-plugin`; support must be checked against the selected release rather than assumed from the latest docs.
 
-Verify actual NF4 quantization state, compressed statistics, adapter loading and target-module compatibility on the GPU. A plain `bitsandbytes` flag is not sufficient evidence that the training representation is preserved. Fused module layouts, kernels and numerical settings can differ from Transformers even with matching quantization settings. Compare representative forward scores with the Transformers reference and report differences. Do not silently drop adapter modules, change precision or substitute another checkpoint to make serving start.
+Verify actual NF4 quantization state, double-quantized scale provenance, adapter loading and target-module compatibility on the GPU. Supported vLLM loaders expand the double-quantized statistics into cached float32 scales; this is permitted only with measured equality to BitsAndBytes decoding of the original nested scales and unchanged NF4 packed weights. Report the resident representation as expanded cached double-quantized scales, not compressed resident statistics. A plain `bitsandbytes` flag or a config boolean is insufficient proof. Fused module layouts, kernels and numerical settings can differ from Transformers even with matching quantization settings. Compare representative forward scores with the Transformers reference and report differences. Do not silently drop adapter modules, change precision or substitute another checkpoint to make serving start.
 
 ## Deployment and endpoint
 
@@ -85,7 +85,7 @@ Do not tune prompts, thresholds or adapter weights using these evaluation result
 
 CPU tests cover request projection and exclusion of gold/previous judgments, input hashing, schema parsing, duplicate keys, event mapping, overlength rejection, authentication-header redaction, timeouts, truncated responses and immutable result persistence. Existing monitor and training tests must remain passing. Transport fixtures may test behavior, but no mock inference appears in experiment results or deployment verification.
 
-Before declaring deployment ready, verify from outside Modal that unauthorized requests are rejected, authenticated inventory shows both pinned model identities, both models perform real generation, the adapter identity is correct, and the longest eligible full request succeeds without truncation. Verify cold-start recovery and idle shutdown. Check schema and localization on separate development cases before scored execution, without altering the frozen evaluation labels.
+Before declaring deployment ready, verify from outside Modal that unauthorized requests are rejected, authenticated inventory shows both pinned model identities, both models perform real generation, and the adapter identity is correct. Measure all reserved requests locally but do not infer any of them yet; use an independently authored development trace at least as long as the longest measured request to check capacity without truncation. Verify cold-start recovery and idle shutdown. Check schema and localization on separate development cases before scored execution, without altering the frozen evaluation labels.
 
 Publish only the authenticated endpoint URL and non-secret release metadata. Keep raw traces, gold and outputs private. No automatic retries after a request has an unknown outcome; distinguish a pre-dispatch cold-start/readiness check from resubmitting inference.
 
@@ -95,7 +95,7 @@ The previous $10 training/evaluation envelope does not authorize ongoing serving
 
 Scale-to-zero and a one-container limit are not a hard dollar cap: repeated authenticated requests can keep a GPU running. Document the account's available budget controls and their enforcement semantics, along with an explicit operator stop command. Do not promise an exact dollar ceiling from delayed metering or request timeouts alone. No anonymous access, scheduled keepalive or unapproved warm replica.
 
-Review this written design before creating the implementation plan. Review that plan and choose its execution method before implementation. The paid launch remains blocked until its separate budget and credential gates are satisfied.
+The written design and implementation plan are approved, with the earlier subagent implementation preference retained. The user has authorized a separate USD 10 serving envelope for deployment and development probes. Reserved scenario execution remains explicitly unapproved this turn; stop before both the four-case smoke and twenty-case evaluation runs.
 
 ## Primary references
 
