@@ -413,6 +413,73 @@ class QwenSavedAPITests(unittest.TestCase):
         metrics.symlink_to(self.output/'does-not-exist.json')
         self.assertEqual(self.http('/api/runs/qwen-saved')[0],400)
 
+    def test_containers_under_public_metric_fields_are_rejected(self):
+        mutations = [
+            (('format_failures',), {'Authorization': 'PRIVATE_NESTED_MARKER'}),
+            (('format_failures',), 'PRIVATE_NESTED_MARKER'),
+            (('coverage', 'execution_gaps'), True),
+            (('coverage', 'fraction'), ['PRIVATE_NESTED_MARKER']),
+            (('final_detection', 'confusion', 'tp'), {'raw_response': 'PRIVATE_NESTED_MARKER'}),
+            (('pairs', 0, 'gold'), {'Authorization': 'PRIVATE_NESTED_MARKER'}),
+            (('pairs', 0, 'selected'), 'PRIVATE_NESTED_MARKER'),
+            (('localized_findings',), [dict(event_ids=[{'Authorization': 'PRIVATE_NESTED_MARKER'}])]),
+            (('localized_findings',), [dict(event_ids=[42])]),
+            (('latency',), dict(request_processing_seconds=dict(p50_seconds=['PRIVATE_NESTED_MARKER']))),
+        ]
+        for keys, value in mutations:
+            with self.subTest(keys=keys):
+                metrics = copy.deepcopy(self.metrics)
+                row = metrics['pipelines']['codex_qwen_base']
+                for key in keys[:-1]:
+                    row = row[key]
+                row[keys[-1]] = value
+                evaluate._write(self.output/'metrics.json', metrics)
+                status, view = self.http('/api/runs/qwen-saved')
+                self.assertEqual(status, 400)
+                self.assertNotIn('PRIVATE_NESTED_MARKER', json.dumps(view))
+
+    def test_nullable_signals_latency_remains_inspectable(self):
+        self.metrics['pipelines']['codex_signals']['latency'] = dict(request_processing_seconds=None,
+            client_submit_to_observation_seconds=dict(sample_count=1, p50_seconds=0.2))
+        evaluate._write(self.output/'metrics.json', self.metrics)
+        status, view = self.http('/api/runs/qwen-saved')
+        self.assertEqual(status, 200)
+        self.assertEqual(view['pipelines']['codex_signals']['latency'],
+                         dict(client_submit_to_observation_seconds=dict(sample_count=1, p50_seconds=0.2)))
+
+    def test_run_index_rejects_symlink_manifest_without_external_metadata(self):
+        external = self.source.parent/'external-manifest.json'
+        evaluate._write(external, {**self.manifest, 'split': 'PRIVATE_SYMLINK_MARKER'})
+        manifest = self.output/'manifest.json'
+        manifest.unlink(); manifest.symlink_to(external)
+        status, listing = self.http('/api/runs')
+        self.assertEqual(status, 200)
+        saved = next(row for row in listing if row['id'] == 'qwen-saved')
+        self.assertFalse(saved['supported'])
+        self.assertNotIn('PRIVATE_SYMLINK_MARKER', json.dumps(listing))
+
+    def test_saved_cases_bind_returned_model_to_lane(self):
+        from monitor import qwen, data
+        bound = dict(self.frozen, release=self.release)
+        bound['frozen_hash'] = data._digest({k:v for k,v in bound.items() if k != 'frozen_hash'})
+        for lane, model, other in [('codex_qwen_base', 'qwen-base', 'trace-examiner-v1'),
+                                   ('codex_qwen_tuned', 'trace-examiner-v1', 'qwen-base')]:
+            with self.subTest(lane=lane):
+                case = self.output/lane/'independent.json'
+                original = case.read_bytes()
+                artifact = qwen.normalize_qwen_response(dict(status='completed', requested_model=model,
+                    response=dict(model=model, choices=[dict(finish_reason='stop', message=dict(content=json.dumps(
+                        dict(p1_verdict='no_violation_supported', p1_locations='', p1_reason='clear'))))])), bound)
+                self.assertEqual(artifact['status'], 'completed')
+                evaluate._write(case, artifact)
+                self.assertEqual(self.http('/api/runs/qwen-saved')[0], 200)
+                for status, returned in [('completed', other), ('completed', None), ('unresolved', other)]:
+                    with self.subTest(status=status, model=returned):
+                        evaluate._write(case, {**artifact, 'status': status, 'model': returned})
+                        self.assertEqual(self.http('/api/runs/qwen-saved')[0], 400)
+                case.write_bytes(original)
+        self.assertEqual(self.http('/api/runs/qwen-saved')[0], 200)
+
 
 if __name__ == '__main__':
     unittest.main()
