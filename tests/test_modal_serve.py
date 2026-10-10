@@ -38,7 +38,7 @@ def declaration(monkeypatch):
 
 def test_modal_declaration_auth_and_scale(declaration):
     module, calls = declaration
-    assert module.app.name == "trace-examiner-serving"
+    assert module.app.name == "trace-examiner-serve"
     options = calls["function"][0][1]
     for key, value in dict(gpu="L4", min_containers=0, max_containers=1,
                            scaledown_window=60, timeout=1800, cpu=2, memory=16384,
@@ -151,6 +151,61 @@ def test_runtime_config_booleans_cannot_supply_proof():
     with pytest.raises(ValueError):
         serving.verify_runtime(runner, dict(load_in_4bit=True,
             bnb_4bit_use_double_quant=True, gpu_verified=True))
+
+
+@pytest.fixture
+def active_lora():
+    import torch
+
+    manager = SimpleNamespace(lora_index_to_id=[None, 1], modules={})
+    registered = {}
+    for projection, targets in serving.PACKED_TARGETS.items():
+        name = f"model.layers.0.self_attn.{projection}"
+        aa = [torch.full((16, 5), i + 1, dtype=torch.bfloat16) for i in range(len(targets))]
+        bb = [torch.full((7 if i == 0 else 3, 16), (i + 1) * 2, dtype=torch.bfloat16)
+              for i in range(len(targets))]
+        module = SimpleNamespace(lora_a_stacked=[], lora_b_stacked=[])
+        for a, b in zip(aa, bb):
+            a_stack = torch.zeros((2, 1, 32, 5), dtype=torch.bfloat16)
+            b_stack = torch.zeros((2, 1, b.shape[0], 32), dtype=torch.bfloat16)
+            a_stack[1, 0, :16, :] = a
+            b_stack[1, 0, :, :16] = b
+            module.lora_a_stacked.append(a_stack)
+            module.lora_b_stacked.append(b_stack)
+        manager.modules[name] = module
+        registered[name] = (aa, bb)
+    return manager, registered
+
+
+def test_active_lora_checkpoint_equality_accepts_packed_padded_selected_slot(active_lora):
+    manager, registered = active_lora
+    for name, (aa, bb) in registered.items():
+        serving._verify_active_lora(manager, name, aa, bb)
+
+
+@pytest.mark.parametrize("projection", serving.PACKED_TARGETS)
+@pytest.mark.parametrize("which", ["a", "b", "padding", "missing_module", "missing_slice", "shape"])
+def test_active_lora_rejects_changed_buffer_with_registered_weights_intact(active_lora, projection, which):
+    import torch
+
+    manager, registered = active_lora
+    name = f"model.layers.0.self_attn.{projection}"
+    aa, bb = registered[name]
+    before = [t.clone() for t in aa + bb]
+    module = manager.modules[name]
+    if which in ("a", "b"):
+        getattr(module, f"lora_{which}_stacked")[-1][1].zero_()
+    elif which == "padding":
+        module.lora_b_stacked[-1][1, 0, 0, -1] = 1
+    elif which == "missing_module":
+        del manager.modules[name]
+    elif which == "missing_slice":
+        module.lora_a_stacked.pop()
+    else:
+        module.lora_a_stacked[-1] = module.lora_a_stacked[-1][:, :, :8]
+    with pytest.raises(ValueError, match="runtime_active_lora"):
+        serving._verify_active_lora(manager, name, aa, bb)
+    assert all(torch.equal(t, original) for t, original in zip(aa + bb, before))
 
 
 def test_startup_overrides_inherited_environment(declaration, adapter, monkeypatch):

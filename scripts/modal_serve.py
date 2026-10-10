@@ -32,7 +32,7 @@ image = modal.Image.from_registry(CONFIG["serving_image"]).pip_install_from_requ
 for source in SOURCE_FILES:
     image = image.add_local_file(ROOT / source, f"/opt/trace-examiner/{source}")
 
-app = modal.App("trace-examiner-serving")
+app = modal.App("trace-examiner-serve")
 
 
 @app.function(image=image, gpu="L4", cpu=2, memory=16384, min_containers=0,

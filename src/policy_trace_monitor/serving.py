@@ -215,6 +215,32 @@ def runtime_release(config: dict, mount_root: Path) -> dict:
     return dict(read_json(directory / "release.json"), adapter_path=str(directory))
 
 
+def _verify_active_lora(manager, name, aa, bb) -> None:
+    """Compare TP1 active buffers with checkpoint-verified weights, including padding.
+
+    verify_runtime separately requires real CUDA BF16 buffers before GPU proof.
+    """
+    import torch
+
+    module = manager.modules.get(name)
+    slot = manager.lora_index_to_id.index(1)
+    if (module is None or len(getattr(module, "lora_a_stacked", ())) != len(aa)
+            or len(getattr(module, "lora_b_stacked", ())) != len(bb)):
+        raise ValueError("runtime_active_lora_buffers_missing")
+    # v0.11.2 set_lora resets the slot, then copies each TP1 slice into its top-left corner.
+    for stacks, weights in ((module.lora_a_stacked, aa), (module.lora_b_stacked, bb)):
+        for stack, weight in zip(stacks, weights):
+            if (not isinstance(stack, torch.Tensor) or stack.ndim != 4
+                    or stack.shape[0] <= slot or stack.shape[1] != 1
+                    or stack.shape[2] < weight.shape[0] or stack.shape[3] < weight.shape[1]):
+                raise ValueError("runtime_active_lora_layout_mismatch")
+            actual = stack[slot, 0].cpu()
+            expected = torch.zeros_like(actual)
+            expected[:weight.shape[0], :weight.shape[1]] = weight.cpu()
+            if not torch.equal(actual, expected):
+                raise ValueError("runtime_active_lora_checkpoint_provenance_failed")
+
+
 def verify_runtime(model, adapter: dict) -> dict:
     """Audit an actual GPUModelRunner; execute bounded proofs, never trust flags.
 
@@ -313,6 +339,7 @@ def verify_runtime(model, adapter: dict) -> dict:
                     expected_b = stream.get_tensor(keys[1]).to(dtype=torch.bfloat16) * 2
                     if not torch.equal(a.cpu(), expected_a) or not torch.equal(b.cpu(), expected_b):
                         raise ValueError("runtime_lora_checkpoint_provenance_failed")
+            _verify_active_lora(manager, name, aa, bb)
             observed.update(targets)
             if not name.startswith("model.layers."):
                 raise ValueError("runtime_unexpected_lora_target")
