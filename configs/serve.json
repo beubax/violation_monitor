@@ -1,0 +1,42 @@
+{
+  "adapter_dir": "artifacts/private/checkpoint-mirror/runs/pgb-main-batch8-acc4-20261010-001/final_adapter",
+  "adapter_files": {
+    "adapter_config.json": "4861d756b478cfb3b8ddc80f99e36528400937f65ffc7596adf3c0e2e5b0d62d",
+    "adapter_model.safetensors": "0c861d0c5330fa83beadd916fb7807923c6ab94acfd98af8a5b32dde7749ce8d"
+  },
+  "adapter_manifest_sha256": "60065171af15f7e5d754a46bc010e4a779e5834fda2decb6af4c4ee4d1bcd6f7",
+  "context_config_hash": "9af5073edf14c7932734a6c92eb381ba06dabc760f74c23e77b458951e8eeda1",
+  "context_report": "artifacts/private/serving-context-report.json",
+  "context_report_hash": "2f180291c03932caeef0bcb92dba4d31c1735ed5426f86e3bed97401b849018d",
+  "fingerprints": {
+    "config": "8595404125ffbaeee0dec21c4e3cbf820be058cc1337c1fda1801295d653c5ca",
+    "dataset": "75abaf5dbf3275211c66d5a777e831d357483710a7c0b625c57111691f445686",
+    "manifest": "732333e84a6e6c2c3609148dd846603df893f3f44ebec4e8d17b887224310edb",
+    "model": "58927a178bca385d8a83bd709237c2550348a0f16b1d517a0d3e31106282b34e",
+    "prompt": "e41df8eb1c10be580cab5040d82a7d01e286e2b63c34a0893194c7112e383806",
+    "split_train": "35e3b7c85a60ecfb171625473edbc96a58f13a11a8265212150d7f1bea45d38d",
+    "split_validation": "1bfd635c7b5d07384d68a2cc2530380b19f8b330f5d5bf4b7db4d05c065ec31f",
+    "track_id": "published"
+  },
+  "global_step": 965,
+  "gpu_fit": "unverified",
+  "kv_cache_dtype": "bfloat16",
+  "max_model_len": 15360,
+  "max_tokens": 4096,
+  "model_id": "Qwen/Qwen3-4B-Instruct-2507",
+  "model_revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+  "native_context_limit": 262144,
+  "quantization": {
+    "bnb_4bit_compute_dtype": "bfloat16",
+    "bnb_4bit_quant_type": "nf4",
+    "bnb_4bit_use_double_quant": true,
+    "load_in_4bit": true
+  },
+  "release_id": "a46eeab3f746baffbdc7e9415a9385a38079d4afcf1a234792b0fc6ee796fbe6",
+  "release_root": "artifacts/private/serving-releases",
+  "run_id": "pgb-main-batch8-acc4-20261010-001",
+  "served_model_names": [
+    "qwen-base",
+    "trace-examiner-v1"
+  ]
+}
