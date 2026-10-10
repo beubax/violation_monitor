@@ -88,7 +88,7 @@ class QwenTransportTests(unittest.TestCase):
 
     def test_root_transport_usage_latency_and_caller_release(self):
         artifact = qwen.normalize_qwen_response(self.call(), self.frozen)
-        self.assertEqual(self.calls[0][0], '/')
+        self.assertEqual(self.calls[0][0], '/v1/chat/completions')
         self.assertEqual(self.calls[0][2], self.request)
         self.assertEqual(self.calls[0][1]['Modal-Key'], self.headers['Modal-Key'])
         self.assertEqual(artifact['status'], 'completed')
@@ -99,6 +99,10 @@ class QwenTransportTests(unittest.TestCase):
         self.assertEqual(artifact['provenance']['release'], {'release_id': 'caller-owned-fixture'})
         self.assertNotIn('server_hash', json.dumps(artifact))
         self.assertNotIn('signals_job', artifact)
+
+    def test_root_trailing_slash_uses_chat_route(self):
+        qwen.call_qwen(self.endpoint + '/', self.request, proxy_headers=self.headers)
+        self.assertEqual(self.calls[0][0], '/v1/chat/completions')
 
     def test_timeout_is_not_retried_or_negative(self):
         self.delay = 0.1

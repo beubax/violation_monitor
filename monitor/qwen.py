@@ -91,7 +91,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], timeout: float = 900) -> dict:
-    """POST once to the root Web Function; return sanitized transport evidence.
+    """POST once to /v1/chat/completions at the supplied Modal root origin.
 
     HTTPS uses platform trust or the caller's SSL_CERT_FILE installed CA bundle.
     proxy_headers must be dedicated proxy credentials supplied outside Git.
@@ -118,7 +118,7 @@ def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], ti
     try:
         # Explicit CA configuration keeps verification enabled on local Python installs.
         context = ssl.create_default_context(cafile=os.environ.get('SSL_CERT_FILE'))
-        outgoing = Request(endpoint, method='POST', data=canonical_json(request).encode(),
+        outgoing = Request(endpoint.rstrip('/') + '/v1/chat/completions', method='POST', data=canonical_json(request).encode(),
                            headers={'Content-Type': 'application/json', **proxy_headers})
         with build_opener(_NoRedirect(), HTTPSHandler(context=context)).open(outgoing, timeout=timeout) as incoming:
             result['http_status'] = incoming.status
