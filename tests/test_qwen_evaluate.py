@@ -237,6 +237,40 @@ class QwenRunnerTests(unittest.TestCase):
                     release=release, proxy_headers=headers, max_tokens=4096)
         self.assertFalse(self.output.exists())
 
+    def test_quoted_or_backslash_proxy_credential_in_release_is_rejected(self):
+        from monitor import qwen_evaluate as runner
+        for secret in ('proxy"credential', 'proxy\\credential'):
+            for location in ('key', 'value'):
+                release = copy.deepcopy(self.release)
+                release['caller_note'] = [{secret: 'note'} if location == 'key' else
+                                          {'note': 'prefix ' + secret + ' suffix'}]
+                headers = dict(self.headers, **{'Modal-Key': secret})
+                with self.subTest(secret=secret, location=location), \
+                        patch.object(runner, '_inventory', side_effect=AssertionError('credential-bearing metadata reached network')):
+                    with self.assertRaisesRegex(ValueError, 'credentials_in_release'):
+                        runner.run_qwen_evaluation(self.source, self.output, endpoint=self.endpoint,
+                            release=release, proxy_headers=headers, max_tokens=4096)
+                self.assertFalse(self.output.exists())
+
+    def test_invalid_reconciliation_added_after_projection_never_dispatches(self):
+        from monitor import qwen_evaluate as runner
+        def inventory(endpoint, proxy_headers):
+            directory = self.source / 'reconciliations'
+            directory.mkdir()
+            (directory / 'invalid.json').write_text('{}')
+            return ['qwen-base', 'trace-examiner-v1']
+
+        with patch.object(runner, '_inventory', side_effect=inventory), \
+                patch.object(runner, 'call_qwen', side_effect=AssertionError('invalid reconciliation dispatched')):
+            with self.assertRaisesRegex(ValueError, 'invalid_source_reconciliation'):
+                runner.run_qwen_evaluation(self.source, self.output, endpoint=self.endpoint,
+                    release=self.release, proxy_headers=self.headers, max_tokens=4096)
+        self.assertFalse(self.output.exists())
+        effective = runner.load_effective_results(self.source)
+        self.assertTrue(effective['invalid_revisions'])
+        self.assertIsNone(effective['revision_hash'])
+        self.assertEqual(effective['effective_jobs'], effective['original_jobs'])
+
     def test_timeout_is_one_attempt_and_visible_execution_gap(self):
         from monitor import qwen_evaluate as runner
         transport = dict(status='unresolved', requested_model='qwen-base', http_status=None,

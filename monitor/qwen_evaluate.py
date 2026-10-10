@@ -133,7 +133,8 @@ def run_qwen_evaluation(source_run: Path, output_dir: Path, *, endpoint: str, re
         raise FileExistsError('exclusive_output_required')
     endpoint = _destination(endpoint, proxy_headers)
     # Reject accidental credential inclusion in caller metadata before private publication.
-    if any(secret in json.dumps(release, ensure_ascii=False) for secret in proxy_headers.values()):
+    metadata = json.dumps(release, ensure_ascii=False)
+    if any(json.dumps(secret, ensure_ascii=False)[1:-1] in metadata for secret in proxy_headers.values()):
         raise ValueError('credentials_in_release')
     frozen = load_frozen_requests(source)
     manifest, gold = _read(source / 'manifest.json'), _read(source / 'gold.json')
@@ -144,6 +145,8 @@ def run_qwen_evaluation(source_run: Path, output_dir: Path, *, endpoint: str, re
     if sorted(_inventory(endpoint, proxy_headers)) != sorted(MODELS.values()):
         raise ValueError('model_inventory_mismatch')
     effective = load_effective_results(source)
+    if effective['invalid_revisions']:
+        raise ValueError('invalid_source_reconciliation')
     source_metrics = score_run(source, gold, signals_jobs_override=effective['effective_jobs'])
     if any(f['provenance']['manifest_hash'] != hashlib.sha256((source / 'manifest.json').read_bytes()).hexdigest() or
            f['provenance']['source_jobs_hash'] != _digest(effective['original_jobs']) or
