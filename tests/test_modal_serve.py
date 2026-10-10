@@ -21,6 +21,8 @@ def declaration(monkeypatch):
     calls = {}
     for owner, name in [(modal.App, "function"), (modal, "web_server"),
                         (modal.Image, "from_registry"), (modal.Volume, "from_name"),
+                        (modal.Image, "run_commands"),
+                        (modal.Image, "entrypoint"),
                         (modal.Volume, "with_mount_options")]:
         original = getattr(owner, name)
 
@@ -34,6 +36,58 @@ def declaration(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module, calls
+
+
+def test_registry_image_uses_existing_pinned_python(declaration):
+    _, calls = declaration
+    assert [(args[1:], kwargs) for args, kwargs in calls.get("run_commands", [])] == [
+        (("ln -s /usr/bin/python3.12 /usr/local/bin/python",), {})]
+
+
+def test_registry_entrypoint_does_not_start_an_unconfigured_server(declaration):
+    _, calls = declaration
+    assert [(args[1:], kwargs) for args, kwargs in calls.get("entrypoint", [])] == [(([],), {})]
+
+
+def test_runtime_version_guard_requires_exact_cuda_build():
+    import inspect
+
+    tree = ast.parse(inspect.getsource(serving.verify_runtime))
+    body = tree.body[0].body[1].body
+    index = next(i for i, node in enumerate(body) if isinstance(node, ast.Assign)
+                 and any(isinstance(t, ast.Name) and t.id == "pins" for t in node.targets))
+    guard = compile(ast.fix_missing_locations(ast.Module(body=body[index:index + 2], type_ignores=[])),
+                    "runtime_version_guard", "exec")
+    pins = json.loads((ROOT / "configs/serve.json").read_text())["serving_runtime"]
+    for build, accepted in [("0.11.2+cu129", True), ("0.11.2", False), ("0.11.2+cu128", False)]:
+        observed = dict(pins, vllm=build)
+        namespace = {"version": observed.__getitem__}
+        if accepted:
+            exec(guard, namespace)
+        else:
+            with pytest.raises(ValueError, match="runtime_version_mismatch"):
+                exec(guard, namespace)
+
+
+def test_runtime_loader_guard_uses_unmodified_official_bytes():
+    import inspect
+
+    tree = ast.parse(inspect.getsource(serving.verify_runtime))
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
+                and "runtime_loader_source_mismatch" in ast.unparse(n))
+    guard = compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
+                    "runtime_loader_guard", "exec")
+    official = "3b73db2d49d79fdd181331ca3cc86ceed4457e4cccff1192dfc78f57c82adcad"
+    for observed, accepted in [(official, True), ("0" * 64, False),
+            ("000918e5ec8e006b946e634f02fdcfd1503a4e77ff9a2f7787e6bc86d55beb96", False)]:
+        namespace = dict(file_hash=lambda _: observed, Path=Path,
+                         inspect=SimpleNamespace(getfile=lambda _: "loader.py"),
+                         BitsAndBytesModelLoader=object, LOADER_SHA256=serving.LOADER_SHA256)
+        if accepted:
+            exec(guard, namespace)
+        else:
+            with pytest.raises(ValueError, match="runtime_loader_source_mismatch"):
+                exec(guard, namespace)
 
 
 def test_modal_declaration_auth_and_scale(declaration):
@@ -226,3 +280,39 @@ def test_startup_overrides_inherited_environment(declaration, adapter, monkeypat
     assert kw["env"]["VLLM_PLUGINS"] == ""
     assert "--enforce-eager" in args and "--no-enable-log-requests" in args
     assert "--no-enable-log-outputs" in args and "--no-enable-prompt-embeds" in args
+    assert kw["stdout"] is subprocess.DEVNULL and kw["stderr"] is subprocess.DEVNULL
+    assert args[args.index("--gpu-memory-utilization") + 1] == "0.8"
+
+
+def test_memory_observation_uses_named_secure_worker_rpc(monkeypatch):
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda: 100)
+    monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda: 120)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (200, 400))
+    runner = SimpleNamespace(kv_caches=[torch.zeros((2, 3), dtype=torch.bfloat16)],
+                             kv_cache_config=SimpleNamespace(num_blocks=1000),
+                             vllm_config=SimpleNamespace(cache_config=SimpleNamespace(block_size=16),
+                                                         compilation_config="measured-config"))
+    proof = serving.RuntimeVerifier.observe_serving_memory(SimpleNamespace(model_runner=runner))
+    assert proof["kv_capacity_tokens"] == 16000 and proof["kv_tensor_bytes"] == 12
+    assert proof["free_total_bytes"] == (200, 400)
+    assert proof["peak_allocated_bytes"] == 100 and proof["peak_reserved_bytes"] == 120
+    assert proof["compilation"] == "measured-config"
+
+
+def test_server_allocation_matches_reviewed_memory_candidate(declaration, adapter):
+    module, _ = declaration
+    directory, config = adapter
+    release = serving.validate_release(directory, config)
+    config.update(max_model_len=5120, max_tokens=4096, served_model_names=serving.MODELS)
+    with pytest.raises(ValueError, match="unsupported_gpu_memory_utilization"):
+        serving.server_args(dict(config, gpu_memory_utilization=0.9), release)
+    args = serving.server_args(dict(config, gpu_memory_utilization=0.8), release)
+    assert args[args.index("--gpu-memory-utilization") + 1] == "0.8"
+
+
+def test_optional_extension_cache_is_persistent_and_image_scoped(declaration):
+    module, _ = declaration
+    digest = module.CONFIG["serving_image"].split("@sha256:")[1]
+    assert module.RUNTIME_ENV["TVM_FFI_CACHE_DIR"] == f"/compile-cache/tvm-ffi/{digest}"

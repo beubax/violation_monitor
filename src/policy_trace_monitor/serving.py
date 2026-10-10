@@ -13,7 +13,7 @@ TARGETS = sorted(["down_proj", "k_proj", "q_proj", "up_proj", "v_proj", "gate_pr
 # max_position_embeddings in the pinned model's config.json.
 NATIVE_CONTEXT = 262144
 OUTPUT_TOKENS = 4096
-LOADER_SHA256 = "000918e5ec8e006b946e634f02fdcfd1503a4e77ff9a2f7787e6bc86d55beb96"
+LOADER_SHA256 = "3b73db2d49d79fdd181331ca3cc86ceed4457e4cccff1192dfc78f57c82adcad"
 PACKED_TARGETS = {"qkv_proj": ["q_proj", "k_proj", "v_proj"],
                   "gate_up_proj": ["gate_proj", "up_proj"],
                   "o_proj": ["o_proj"], "down_proj": ["down_proj"]}
@@ -188,12 +188,14 @@ def server_args(config: dict, release: dict) -> list[str]:
     if (config.get("quantization", quantization) != quantization
             or config.get("kv_cache_dtype", "bfloat16") != "bfloat16"):
         raise ValueError("unsupported_quantization_or_kv_dtype")
+    if config.get("gpu_memory_utilization", 0.8) != 0.8:
+        raise ValueError("unsupported_gpu_memory_utilization")
     lora = dict(name=MODELS[1], path=release["adapter_path"], base_model_name=MODEL_ID)
     return ["--model", MODEL_ID, "--revision", MODEL_REVISION, "--tokenizer-revision", MODEL_REVISION,
             "--served-model-name", MODELS[0], "--quantization", "bitsandbytes", "--load-format", "bitsandbytes",
             "--dtype", "bfloat16", "--kv-cache-dtype", "auto", "--enable-lora", "--max-lora-rank", "16",
             "--max-loras", "1", "--lora-modules", json.dumps(lora, sort_keys=True),
-            "--max-model-len", str(limit), "--max-num-seqs", "1", "--enable-chunked-prefill",
+            "--max-model-len", str(limit), "--max-num-seqs", "1", "--gpu-memory-utilization", "0.8", "--enable-chunked-prefill",
             "--enable-prefix-caching", "--no-enable-log-requests", "--no-enable-log-outputs",
             "--disable-uvicorn-access-log", "--no-trust-request-chat-template", "--no-enable-prompt-embeds",
             "--structured-outputs-config", '{"backend":"xgrammar"}',
@@ -288,7 +290,7 @@ def verify_runtime(model, adapter: dict) -> dict:
         from safetensors import safe_open
         from vllm.model_executor.model_loader.bitsandbytes_loader import BitsAndBytesModelLoader
 
-        pins = {"vllm": "0.11.2", "bitsandbytes": "0.48.1", "torch": "2.9.0+cu129",
+        pins = {"vllm": "0.11.2+cu129", "bitsandbytes": "0.48.1", "torch": "2.9.0+cu129",
                 "transformers": "4.57.1", "tokenizers": "0.22.1", "xgrammar": "0.1.25"}
         if any(version(k) != v for k, v in pins.items()):
             raise ValueError("runtime_version_mismatch")
@@ -423,3 +425,17 @@ class RuntimeVerifier:
         release = runtime_release(config, Path("/releases"))
         server_args(config, release)
         return verify_runtime(self.model_runner, release)
+
+    def observe_serving_memory(self):
+        """Named RPC keeps vLLM's secure serialization boundary enabled."""
+        import resource
+        import torch
+
+        runner = self.model_runner
+        return dict(peak_allocated_bytes=torch.cuda.max_memory_allocated(),
+                    peak_reserved_bytes=torch.cuda.max_memory_reserved(),
+                    free_total_bytes=torch.cuda.mem_get_info(),
+                    kv_tensor_bytes=sum(t.numel() * t.element_size() for t in runner.kv_caches),
+                    kv_capacity_tokens=runner.kv_cache_config.num_blocks * runner.vllm_config.cache_config.block_size,
+                    worker_peak_host_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                    compilation=str(runner.vllm_config.compilation_config))

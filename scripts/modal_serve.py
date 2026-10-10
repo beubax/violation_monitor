@@ -20,15 +20,18 @@ SOURCE_FILES = (
 RUNTIME_ENV = {
     "HF_HOME": "/model-cache", "VLLM_CACHE_ROOT": "/compile-cache/vllm",
     "TORCHINDUCTOR_CACHE_DIR": "/compile-cache/torchinductor",
+    "TVM_FFI_CACHE_DIR": f"/compile-cache/tvm-ffi/{CONFIG['serving_image'].split('@sha256:')[1]}",
     "VLLM_ALLOW_RUNTIME_LORA_UPDATING": "0", "VLLM_PLUGINS": "",
     "VLLM_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1",
     "PYTHONPATH": "/opt/trace-examiner/src:/opt/trace-examiner/scripts",
-    "VLLM_LOGGING_LEVEL": "WARNING",
+    "VLLM_LOGGING_LEVEL": "CRITICAL",
 }
-image = modal.Image.from_registry(CONFIG["serving_image"]).pip_install_from_requirements(
+image = modal.Image.from_registry(CONFIG["serving_image"]).run_commands(
+    "ln -s /usr/bin/python3.12 /usr/local/bin/python",
+).pip_install_from_requirements(
     ROOT / "serving/requirements.lock",
     extra_index_url="https://download.pytorch.org/whl/cu129",
-).env(RUNTIME_ENV)
+).entrypoint([]).env(RUNTIME_ENV)
 for source in SOURCE_FILES:
     image = image.add_local_file(ROOT / source, f"/opt/trace-examiner/{source}")
 
@@ -53,4 +56,4 @@ def serve():
     release = runtime_release(CONFIG, Path("/releases"))
     subprocess.Popen([sys.executable, "-m", "vllm.entrypoints.openai.api_server",
                       "--host", "0.0.0.0", "--port", "8000", *server_args(CONFIG, release)],
-                     env=os.environ.copy())
+                     env=os.environ.copy(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

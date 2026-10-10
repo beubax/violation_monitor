@@ -19,8 +19,8 @@
     "track_id": "published"
   },
   "global_step": 965,
-  "execution_mode": "eager",
-  "gpu_fit": "unverified",
+  "execution_mode": "piecewise",
+  "gpu_fit": "L4 independent11056input+4096allowance verified; see reports/serving-verification.md",
   "kv_cache_dtype": "bfloat16",
   "max_model_len": 15360,
   "max_tokens": 4096,
@@ -45,7 +45,7 @@
   "serving_runtime": {
     "python": "3.12",
     "cuda": "12.9.1",
-    "vllm": "0.11.2",
+    "vllm": "0.11.2+cu129",
     "torch": "2.9.0+cu129",
     "bitsandbytes": "0.48.1",
     "transformers": "4.57.1",
@@ -54,8 +54,9 @@
     "xgrammar": "0.1.25",
     "outlines_core": "0.2.11",
     "bnb_plugin": null,
-    "loader_sha256": "000918e5ec8e006b946e634f02fdcfd1503a4e77ff9a2f7787e6bc86d55beb96",
+    "loader_sha256": "3b73db2d49d79fdd181331ca3cc86ceed4457e4cccff1192dfc78f57c82adcad",
     "scale_representation": "expanded cached double-quantized scales",
-    "gpu_verified": false
-  }
+    "gpu_verified": true
+  },
+  "gpu_memory_utilization": 0.8
 }
