@@ -198,13 +198,46 @@ class QwenTransportTests(unittest.TestCase):
                 self.assertEqual(artifact['findings'], [])
 
     def test_proxy_headers_json_escaping_stays_redacted(self):
-        self.body = self.completion(json.dumps({'p1_reason': self.headers['Modal-Secret']}))
-        self.body = self.body.replace('fixture', '\\u0066ixture')
+        content = json.dumps(dict(p1_verdict='no_violation_supported', p1_locations='',
+            p1_reason=' '.join(self.headers.values()), p2_verdict='no_violation_supported',
+            p2_locations='', p2_reason='clear'))
+        for body in (self.completion(content).replace('fixture', '\\u0066ixture'),
+                     self.completion(content.replace('fixture', '\\u0066ixture'))):
+            with self.subTest(body=body):
+                self.body = body
+                result = self.call()
+                artifact = qwen.normalize_qwen_response(result, self.frozen)
+                self.assertEqual(artifact['status'], 'completed')
+                for secret in self.headers.values():
+                    self.assertNotIn(secret, json.dumps(result))
+                    self.assertNotIn(secret, json.dumps(artifact))
+                self.assertEqual(artifact['assessments'][0]['reason'], '[REDACTED] [REDACTED]')
+                self.assertEqual(artifact['assessments'][1]['reason'], 'clear')
+
+    def test_nested_credential_redaction_preserves_duplicates_and_valid_sibling(self):
+        raw = (r'{"p1_verdict":"violation_supported","\u00701_verdict":"no_violation_supported",'
+               r'"p1_locations":"","p1_reason":"duplicate","p1_reason":"\u0066ixture-proxy-key",'
+               r'"p2_verdict":"violation_supported","p2_locations":"E1|E1",'
+               r'"p2_reason":"\u0066ixture-proxy-secret"}')
+        self.body = self.completion(raw)
         result = self.call()
         artifact = qwen.normalize_qwen_response(result, self.frozen)
         for secret in self.headers.values():
             self.assertNotIn(secret, json.dumps(result))
             self.assertNotIn(secret, json.dumps(artifact))
+        self.assertEqual(artifact['status'], 'unresolved')
+        self.assertEqual(artifact['assessments'][0]['verdict_status'], 'duplicate')
+        self.assertIsNone(artifact['assessments'][0]['verdict'])
+        self.assertTrue(any(d['code'] == 'invalid_reason' and d['policy_id'] == 'a'
+                            for d in artifact['diagnostics']))
+        self.assertEqual(artifact['assessments'][1]['verdict_status'], 'valid')
+        self.assertEqual(artifact['findings'][0]['original_event_id'], 'original')
+        self.assertEqual(artifact['findings'][0]['reason'], '[REDACTED]')
+        with tempfile.TemporaryDirectory() as directory:
+            qwen.persist_case(directory, 'nested-fixture', artifact)
+            saved = (Path(directory) / 'nested-fixture.json').read_text()
+            for secret in self.headers.values():
+                self.assertNotIn(secret, saved)
 
     def test_https_context_keeps_verification_with_explicit_ca_bundle(self):
         # No network: inspect the context actually supplied to the HTTPS handler.

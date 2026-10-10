@@ -124,7 +124,8 @@ def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], ti
             result['http_status'] = incoming.status
             raw = incoming.read().decode('utf-8')
         # A proxy may echo credentials, including JSON-escaped values, in its body.
-        for secret in sorted(set(proxy_headers.values()), key=len, reverse=True):
+        secrets = sorted(set(proxy_headers.values()), key=len, reverse=True)
+        for secret in secrets:
             raw = raw.replace(json.dumps(secret)[1:-1], '[REDACTED]').replace(secret, '[REDACTED]')
         result['raw_response'] = raw
         body = json.loads(raw)
@@ -132,7 +133,18 @@ def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], ti
             raise ValueError('object required')
         def redact(value):
             if isinstance(value, str):
-                for secret in sorted(set(proxy_headers.values()), key=len, reverse=True):
+                def redact_token(match):
+                    try:
+                        decoded = json.loads(match[0])
+                    except ValueError:
+                        return match[0]
+                    sanitized = decoded
+                    for secret in secrets:
+                        sanitized = sanitized.replace(secret, '[REDACTED]')
+                    return json.dumps(sanitized) if sanitized != decoded else match[0]
+                # Decode string tokens only: model JSON must retain duplicate fields.
+                value = re.sub(r'"(?:\\.|[^"\\])*"', redact_token, value)
+                for secret in secrets:
                     value = value.replace(secret, '[REDACTED]')
                 return value
             if isinstance(value, list):
