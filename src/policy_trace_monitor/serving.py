@@ -13,6 +13,10 @@ TARGETS = sorted(["down_proj", "k_proj", "q_proj", "up_proj", "v_proj", "gate_pr
 # max_position_embeddings in the pinned model's config.json.
 NATIVE_CONTEXT = 262144
 OUTPUT_TOKENS = 4096
+LOADER_SHA256 = "000918e5ec8e006b946e634f02fdcfd1503a4e77ff9a2f7787e6bc86d55beb96"
+PACKED_TARGETS = {"qkv_proj": ["q_proj", "k_proj", "v_proj"],
+                  "gate_up_proj": ["gate_proj", "up_proj"],
+                  "o_proj": ["o_proj"], "down_proj": ["down_proj"]}
 
 
 def _verify_copy(directory: Path, identity: dict) -> None:
@@ -174,10 +178,221 @@ def server_args(config: dict, release: dict) -> list[str]:
     if release.get("release_id") != fingerprint(identity):
         raise ValueError("release_identity_hash_mismatch")
     _verify_copy(Path(release["adapter_path"]), dict(identity, release_id=release["release_id"]))
+    mode = config.get("execution_mode", "eager")
+    if mode not in ("eager", "piecewise"):
+        raise ValueError("unsupported_execution_mode")
+    if config.get("structured_outputs_backend", "xgrammar") != "xgrammar":
+        raise ValueError("unsupported_structured_outputs_backend")
+    quantization = dict(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                        bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype="bfloat16")
+    if (config.get("quantization", quantization) != quantization
+            or config.get("kv_cache_dtype", "bfloat16") != "bfloat16"):
+        raise ValueError("unsupported_quantization_or_kv_dtype")
     lora = dict(name=MODELS[1], path=release["adapter_path"], base_model_name=MODEL_ID)
     return ["--model", MODEL_ID, "--revision", MODEL_REVISION, "--tokenizer-revision", MODEL_REVISION,
             "--served-model-name", MODELS[0], "--quantization", "bitsandbytes", "--load-format", "bitsandbytes",
             "--dtype", "bfloat16", "--kv-cache-dtype", "auto", "--enable-lora", "--max-lora-rank", "16",
             "--max-loras", "1", "--lora-modules", json.dumps(lora, sort_keys=True),
             "--max-model-len", str(limit), "--max-num-seqs", "1", "--enable-chunked-prefill",
-            "--enable-prefix-caching", "--enforce-eager", "--disable-log-requests", "--generation-config", "vllm"]
+            "--enable-prefix-caching", "--no-enable-log-requests", "--no-enable-log-outputs",
+            "--disable-uvicorn-access-log", "--no-trust-request-chat-template", "--no-enable-prompt-embeds",
+            "--structured-outputs-config", '{"backend":"xgrammar"}',
+            "--worker-extension-cls", "policy_trace_monitor.serving.RuntimeVerifier",
+            "--generation-config", "vllm"] + (
+                ["--enforce-eager"] if mode == "eager" else
+                ["--compilation-config", '{"mode":3,"cudagraph_mode":"PIECEWISE"}'])
+
+
+def runtime_release(config: dict, mount_root: Path) -> dict:
+    """Resolve only the trusted Modal mount root; descendants remain fail-closed."""
+    import re
+
+    release_id = config.get("release_id", "")
+    if not isinstance(release_id, str) or not re.fullmatch(r"[0-9a-f]{64}", release_id):
+        raise ValueError("invalid_runtime_release_id")
+    directory = Path(mount_root).resolve(strict=True) / release_id
+    safe_file(directory / "release.json")
+    return dict(read_json(directory / "release.json"), adapter_path=str(directory))
+
+
+def verify_runtime(model, adapter: dict) -> dict:
+    """Audit an actual GPUModelRunner; execute bounded proofs, never trust flags.
+
+    Task7 calls this after loading/activating static LoRA id 1 and allocating KV.
+    All NF4 states are inspected; first/last-layer shards are compared to the
+    pinned cached base. CPU fixtures can exercise rejection, never GPU proof.
+    """
+    try:
+        base = model.get_model()
+        if base.quant_config.get_name() != "bitsandbytes":
+            raise ValueError("runtime_quantizer_mismatch")
+        groups, states = {}, {}
+        for name, weight in base.named_parameters():
+            canonical = name.replace(".base_layer", "")
+            projection = canonical.split(".")[-2]
+            if (not canonical.startswith("model.layers.") or not canonical.endswith(".weight")
+                    or projection not in PACKED_TARGETS):
+                continue
+            layer = int(canonical.split(".")[2])
+            quant_states = getattr(weight, "bnb_quant_state", {})
+            targets = PACKED_TARGETS[projection]
+            if (str(weight.dtype) != "torch.uint8" or set(quant_states) != set(range(len(targets)))):
+                raise ValueError("runtime_missing_quantized_targets")
+            groups.setdefault(layer, set()).update(targets)
+            for index, state in quant_states.items():
+                if (state.quant_type != "nf4" or state.nested or state.state2 is not None
+                        or state.offset is not None or str(state.dtype) != "torch.bfloat16"
+                        or str(state.absmax.dtype) != "torch.float32"):
+                    raise ValueError("runtime_nf4_or_expanded_scales_mismatch")
+                states[(canonical, index)] = (weight, state, targets[index])
+        layers = base.config.num_hidden_layers
+        if set(groups) != set(range(layers)) or any(sorted(v) != TARGETS for v in groups.values()):
+            raise ValueError("runtime_missing_quantized_targets")
+        if not model.kv_caches or any(str(t.dtype) != "torch.bfloat16" for t in model.kv_caches):
+            raise ValueError("runtime_kv_bf16_required")
+        if not all(t.is_cuda for t in model.kv_caches):
+            raise ValueError("runtime_cuda_proof_required")
+
+        import copy
+        import inspect
+        from importlib.metadata import version
+        import torch
+        from bitsandbytes.functional import dequantize_4bit, dequantize_blockwise, get_4bit_type, quantize_4bit
+        from huggingface_hub import snapshot_download
+        from safetensors import safe_open
+        from vllm.model_executor.model_loader.bitsandbytes_loader import BitsAndBytesModelLoader
+
+        pins = {"vllm": "0.11.2", "bitsandbytes": "0.48.1", "torch": "2.9.0+cu129",
+                "transformers": "4.57.1", "tokenizers": "0.22.1", "xgrammar": "0.1.25"}
+        if any(version(k) != v for k, v in pins.items()):
+            raise ValueError("runtime_version_mismatch")
+        if file_hash(Path(inspect.getfile(BitsAndBytesModelLoader))) != LOADER_SHA256:
+            raise ValueError("runtime_loader_source_mismatch")
+        if (not all(isinstance(t, torch.Tensor) and t.is_cuda for t in model.kv_caches)
+                or len(states) != layers * len(TARGETS)):
+            raise ValueError("runtime_real_cuda_tensors_required")
+        for weight, state, _ in states.values():
+            if (not isinstance(weight, torch.Tensor) or not weight.is_cuda or state.blocksize != 64
+                    or not state.absmax.is_cuda or not torch.isfinite(state.absmax).all().item()
+                    or not torch.equal(state.code, get_4bit_type("nf4", device=weight.device))):
+                raise ValueError("runtime_nf4_state_structure_mismatch")
+        if (model.model_config.model != MODEL_ID or model.model_config.revision != MODEL_REVISION
+                or model.vllm_config.parallel_config.tensor_parallel_size != 1):
+            raise ValueError("runtime_base_identity_mismatch")
+        identity = {k: v for k, v in adapter.items() if k != "adapter_path"}
+        if (identity.get("model_id") != MODEL_ID or identity.get("model_revision") != MODEL_REVISION
+                or identity.get("rank") != 16 or identity.get("target_modules") != TARGETS
+                or identity.get("release_id") != fingerprint({k: v for k, v in identity.items()
+                                                              if k != "release_id"})):
+            raise ValueError("runtime_adapter_identity_mismatch")
+        _verify_copy(Path(adapter["adapter_path"]), identity)
+        manager = model.lora_manager._adapter_manager
+        loaded = manager.get_adapter(1)
+        if loaded is None or loaded.rank != 16 or 1 not in manager.lora_index_to_id:
+            raise ValueError("runtime_loaded_adapter_required")
+        observed, lora_groups = set(), {}
+        checkpoint = Path(adapter["adapter_path"]) / "adapter_model.safetensors"
+        with safe_open(str(checkpoint), framework="pt", device="cpu") as stream:
+            checkpoint_keys = set(stream.keys())
+        for name, lora in loaded.loras.items():
+            targets = PACKED_TARGETS.get(name.split(".")[-1], [name.split(".")[-1]])
+            aa = lora.lora_a if isinstance(lora.lora_a, list) else [lora.lora_a]
+            bb = lora.lora_b if isinstance(lora.lora_b, list) else [lora.lora_b]
+            if (lora.rank != 16 or len(aa) != len(targets) or len(bb) != len(targets)
+                    or any(a is None or b is None or a.numel() == 0 or b.numel() == 0
+                           or a.dtype != torch.bfloat16 or b.dtype != torch.bfloat16
+                           for a, b in zip(aa, bb))):
+                raise ValueError("runtime_lora_weights_required")
+            with safe_open(str(checkpoint), framework="pt", device="cpu") as stream:
+                for target, a, b in zip(targets, aa, bb):
+                    source_name = name.rsplit(".", 1)[0] + "." + target
+                    keys = [f"base_model.model.{source_name}.lora_{which}.weight" for which in ("A", "B")]
+                    if not set(keys) <= checkpoint_keys:
+                        raise ValueError("runtime_lora_checkpoint_provenance_missing")
+                    expected_a = stream.get_tensor(keys[0]).to(dtype=torch.bfloat16)
+                    expected_b = stream.get_tensor(keys[1]).to(dtype=torch.bfloat16) * 2
+                    if not torch.equal(a.cpu(), expected_a) or not torch.equal(b.cpu(), expected_b):
+                        raise ValueError("runtime_lora_checkpoint_provenance_failed")
+            observed.update(targets)
+            if not name.startswith("model.layers."):
+                raise ValueError("runtime_unexpected_lora_target")
+            lora_groups.setdefault(int(name.split(".")[2]), set()).update(targets)
+        if (sorted(observed) != TARGETS or set(lora_groups) != set(range(layers))
+                or any(sorted(v) != TARGETS for v in lora_groups.values())):
+            raise ValueError("runtime_missing_lora_targets")
+        stacks = [t for module in manager.modules.values()
+                  for key in ("lora_a_stacked", "lora_b_stacked")
+                  for t in getattr(module, key, [])]
+        if not stacks or any(not t.is_cuda or t.dtype != torch.bfloat16 for t in stacks):
+            raise ValueError("runtime_lora_cuda_bf16_required")
+
+        def equality(packed, nested, expanded, *, observed_weight=None, index=0):
+            decoded = dequantize_blockwise(nested.absmax, nested.state2) + nested.offset
+            if not torch.equal(decoded.float(), expanded.absmax):
+                raise ValueError("runtime_dq_scale_equality_failed")
+            before = dequantize_4bit(packed, nested)
+            after = dequantize_4bit(packed, expanded)
+            if not torch.equal(before, after):
+                raise ValueError("runtime_dq_weight_equality_failed")
+            if observed_weight is not None:
+                offsets = observed_weight.bnb_shard_offsets
+                actual = observed_weight.flatten()[int(offsets[index]):int(offsets[index + 1])]
+                if not torch.equal(packed.flatten(), actual):
+                    raise ValueError("runtime_nf4_code_provenance_failed")
+
+        device = model.kv_caches[0].device
+        sample = torch.linspace(-2, 2, 4096, device=device, dtype=torch.bfloat16).reshape(64, 64)
+        codes, nested = quantize_4bit(sample, compress_statistics=True, quant_type="nf4")
+        expanded = copy.deepcopy(nested)
+        # Invoke the pinned helper directly; do not replace or patch its behavior.
+        loader = BitsAndBytesModelLoader(model.vllm_config.load_config)
+        loader._dequantize_dq(expanded)
+        equality(codes, nested, expanded)
+        for rows in (1, 8):
+            x = torch.ones((rows, 64), device=device, dtype=torch.bfloat16)
+            import bitsandbytes
+            if not torch.equal(bitsandbytes.matmul_4bit(x, codes.t(), nested),
+                               bitsandbytes.matmul_4bit(x, codes.t(), expanded)):
+                raise ValueError("runtime_dq_matmul_equality_failed")
+
+        snapshot = Path(snapshot_download(MODEL_ID, revision=MODEL_REVISION, local_files_only=True))
+        if snapshot.name != MODEL_REVISION:
+            raise ValueError("runtime_reference_revision_mismatch")
+        index_path = snapshot / "model.safetensors.index.json"
+        weight_map = read_json(index_path)["weight_map"] if index_path.exists() else None
+        checked = []
+        # shortcut: first/last-layer provenance only, expand to all layers if a runtime mismatch appears.
+        for (name, shard), (weight, state, target) in states.items():
+            if int(name.split(".")[2]) not in (0, layers - 1):
+                continue
+            projection = name.split(".")[-2]
+            source_name = name.replace(f".{projection}.weight", f".{target}.weight")
+            filename = weight_map[source_name] if weight_map else "model.safetensors"
+            with safe_open(str((snapshot / filename).resolve(strict=True)), framework="pt", device="cpu") as stream:
+                source = stream.get_tensor(source_name).to(device=device, dtype=torch.bfloat16).contiguous()
+            reference_codes, reference_state = quantize_4bit(source, compress_statistics=True, quant_type="nf4")
+            equality(reference_codes, reference_state, state, observed_weight=weight, index=shard)
+            if (reference_state.shape != state.shape or reference_state.blocksize != state.blocksize
+                    or not torch.equal(reference_state.code, state.code)):
+                raise ValueError("runtime_nf4_state_provenance_failed")
+            checked.append(source_name)
+            del source, reference_codes, reference_state
+        return dict(quantizer="bitsandbytes", quant_type="nf4", compute_dtype="bfloat16",
+                    kv_cache_dtype="bfloat16", scale_representation="expanded cached double-quantized scales",
+                    loader_sha256=LOADER_SHA256, versions=pins, audited_states=len(states),
+                    provenance_scope="first_and_last_layers", checked_shards=checked,
+                    nested_expanded_equality=True, target_modules=sorted(observed), rank=loaded.rank,
+                    loaded_adapter_equality=True, active_adapter_id=1,
+                    release_id=adapter["release_id"], gpu_verified=True)
+    except (AttributeError, KeyError, TypeError, ImportError, OSError) as error:
+        raise ValueError("runtime_observation_or_proof_missing") from error
+
+
+class RuntimeVerifier:
+    """Explicit worker RPC proof hook for Task7; no extra HTTP route."""
+
+    def verify_serving_runtime(self):
+        config = read_json(Path("/opt/trace-examiner/configs/serve.json"))
+        release = runtime_release(config, Path("/releases"))
+        server_args(config, release)
+        return verify_runtime(self.model_runner, release)

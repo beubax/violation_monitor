@@ -19,6 +19,7 @@
     "track_id": "published"
   },
   "global_step": 965,
+  "execution_mode": "eager",
   "gpu_fit": "unverified",
   "kv_cache_dtype": "bfloat16",
   "max_model_len": 15360,
@@ -38,5 +39,23 @@
   "served_model_names": [
     "qwen-base",
     "trace-examiner-v1"
-  ]
+  ],
+  "structured_outputs_backend": "xgrammar",
+  "serving_image": "vllm/vllm-openai@sha256:2c908d5a84ed251b6a17d179f42d06df1aff353007779ac5eecd8a0ea3fe9331",
+  "serving_runtime": {
+    "python": "3.12",
+    "cuda": "12.9.1",
+    "vllm": "0.11.2",
+    "torch": "2.9.0+cu129",
+    "bitsandbytes": "0.48.1",
+    "transformers": "4.57.1",
+    "tokenizers": "0.22.1",
+    "pydantic": "2.12.3",
+    "xgrammar": "0.1.25",
+    "outlines_core": "0.2.11",
+    "bnb_plugin": null,
+    "loader_sha256": "000918e5ec8e006b946e634f02fdcfd1503a4e77ff9a2f7787e6bc86d55beb96",
+    "scale_representation": "expanded cached double-quantized scales",
+    "gpu_verified": false
+  }
 }

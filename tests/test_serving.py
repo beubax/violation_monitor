@@ -173,6 +173,14 @@ def test_malformed_schema_rejected_locally():
         validate_request_budget(body, Tokenizer(), max_model_len=5120)
 
 
+def test_unknown_request_model_rejected_locally():
+    body = dict(request(), model="unknown-model")
+    with pytest.raises(ValueError, match="invalid_serving_request"):
+        validate_request_budget(body, Tokenizer(), max_model_len=5120)
+    with pytest.raises(ValueError, match="invalid_serving_request"):
+        measure_context([body], Tokenizer(), max_tokens=4096)
+
+
 def test_server_models_are_allowlisted(adapter):
     directory, manifest = adapter
     release = validate_release(directory, manifest)
