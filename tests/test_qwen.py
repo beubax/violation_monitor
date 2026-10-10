@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -302,6 +303,45 @@ class QwenTransportTests(unittest.TestCase):
                 qwen.persist_case(root, '../escape', {})
 
 
+class QwenEnvelopePrivacyTests(unittest.TestCase):
+    def test_unsafe_outer_envelopes_never_reach_persisted_cases(self):
+        fixture = QwenProjectionTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        frozen, = load_frozen_requests(fixture.out)
+        request = build_qwen_request(frozen, model='qwen-base', max_tokens=4096)
+        secret = 'independent-proxy-secret'
+        escaped = ''.join('\\u%04x' % ord(char) for char in secret)
+        content = '{"p1_verdict":"no_violation_supported","p1_locations":"","p1_reason":"clear"}'
+        envelope = json.dumps(dict(model='qwen-base', choices=[dict(finish_reason='stop',
+            message=dict(content=content))]))
+        bodies = [('{"echo":"' + escaped + '",', False),
+                  ('["' + escaped + '"]', False),
+                  (json.dumps(dict(model='qwen-base', choices=[dict(finish_reason='stop',
+                      message=dict(content='{"p1_reason":"' + escaped))])), False),
+                  ('{"echo":"' + escaped + '","echo":"clean",' + envelope[1:], True)]
+        for index, (raw, valid) in enumerate(bodies):
+            with self.subTest(valid=valid, index=index):
+                incoming = io.BytesIO(raw.encode())
+                incoming.status = 200
+                with patch.object(qwen, '_open_modal_result', return_value=incoming):
+                    response = qwen.call_qwen('https://fixture.invalid', request,
+                        proxy_headers={'Authorization': secret})
+                artifact = qwen.normalize_qwen_response(response, frozen)
+                qwen.persist_case(fixture.out.parent / 'privacy-cases', 'case-' + str(index), artifact)
+                saved = json.loads((fixture.out.parent / 'privacy-cases' / ('case-' + str(index) + '.json')).read_text())
+                if valid:
+                    retained = json.loads(saved['raw_response'])
+                    self.assertEqual(retained['echo'], 'clean')
+                    self.assertNotIn(secret, json.dumps(retained))
+                    self.assertEqual(saved['status'], 'completed')
+                else:
+                    self.assertIsNone(saved['raw_response'])
+                    self.assertEqual(saved['status'], 'unresolved')
+                self.assertNotIn(secret, json.dumps(saved))
+                self.assertNotIn(escaped, saved['raw_response'] or '')
+
+
 class QwenProjectionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -330,14 +370,16 @@ class QwenProjectionTests(unittest.TestCase):
             assessment_criteria={key: key for key in evaluate.ASSESSMENT_LABELS})
         (root / 'policy.txt').write_text('[C1] Preserve the original source clause.\n')
         evaluate._write(root / 'records.json', registry)
-        evaluate._write(root / 'trace.json', self.trace)
+        scenario_ids = getattr(self, 'scenario_ids', ('independent',))
+        for sid in scenario_ids:
+            evaluate._write(root / (sid + '.json'), dict(self.trace, id=sid))
         evaluate._write(root / 'manifest.json', dict(schema_version='policy-manifest-v3',
-            policy_bundles={'fixture': '.'}, scenarios=[dict(id='independent', split='smoke',
-            domain='fixture', fixture_path='trace.json', policy_bundle_id='fixture')]))
+            policy_bundles={'fixture': '.'}, scenarios=[dict(id=sid, split='smoke',
+            domain='fixture', fixture_path=sid + '.json', policy_bundle_id='fixture') for sid in scenario_ids]))
         expected = {pid: dict(selection='relevant', assessment='no_violation_supported',
             offending_event_ids=[], evidence_event_ids=[], reason='GOLD_ONLY_SENTINEL') for pid in ('chosen', 'gold-only')}
-        gold = dict(scenarios={'independent': dict(final_assessments=expected,
-            decisions={eid: expected for eid in ('result-a', 'answer', 'tail')})})
+        gold = dict(scenarios={sid: dict(final_assessments=expected,
+            decisions={eid: expected for eid in ('result-a', 'answer', 'tail')}) for sid in scenario_ids})
         evaluate._write(root / 'labels.json', gold)
         protocol = evaluate._read(evaluate.ROOT / 'evals/policy-v3-protocol.json')
         protocol['execution'].update(mode='mock', call_cap=100)

@@ -286,6 +286,88 @@ class PolicyAPITests(unittest.TestCase):
 
 
 
+class QwenFailureInspectionTests(unittest.TestCase):
+    def test_runner_failures_are_inspectable_with_valid_sibling_scenarios(self):
+        from monitor import qwen, qwen_evaluate as runner, data
+        from tests.test_qwen import QwenProjectionTests
+        from tests.test_qwen_evaluate import release_fixture
+        for failure, reason in [('model_identity', 'clear'), ('invalid_reason', {'private': 'PRIVATE_REASON'}),
+                                ('invalid_reason', ['PRIVATE_REASON']), ('invalid_reason', 42),
+                                ('invalid_reason', True)]:
+            with self.subTest(failure=failure, reason=reason):
+                fixture = QwenProjectionTests()
+                fixture.scenario_ids = ('independent', 'valid-sibling')
+                fixture.setUp()
+                self.addCleanup(fixture.doCleanups)
+                frozen = qwen.load_frozen_requests(fixture.out)
+                release = release_fixture(frozen[0], 'https://fixture.invalid')
+                report = release['context_report']
+                for item in frozen:
+                    body = qwen.build_qwen_request(item, model='qwen-base', max_tokens=4096)
+                    digest = data._digest({k:v for k,v in body.items() if k != 'model'})
+                    report['requests'][digest] = dict(input_tokens=100, max_tokens=4096, total_tokens=4196)
+                report.update(request_count=len(report['requests']), total_input_tokens=100 * len(report['requests']))
+                release['context_report_hash'] = data._digest(report)
+                calls = 0
+                def transport(endpoint, request, **kwargs):
+                    nonlocal calls
+                    bad = calls % 2 == 0
+                    calls += 1
+                    model = request['model']
+                    if bad and failure == 'model_identity':
+                        model = 'trace-examiner-v1' if model == 'qwen-base' else 'qwen-base'
+                    content = json.dumps(dict(p1_verdict='violation_supported', p1_locations='E1|E1',
+                        p1_reason=reason if bad else 'clear'))
+                    return dict(status='completed', requested_model=request['model'], raw_response='PRIVATE_RAW',
+                        response=dict(model=model, choices=[dict(finish_reason='stop', message=dict(content=content))]))
+                output = fixture.out.parent / 'failure-saved'
+                with patch.object(runner, '_inventory', return_value=list(runner.MODELS.values())), \
+                        patch.object(runner, 'call_qwen', side_effect=transport):
+                    metrics = runner.run_qwen_evaluation(fixture.out, output, endpoint='https://fixture.invalid',
+                        release=release, proxy_headers={'Authorization': 'fixture-secret'}, max_tokens=4096)
+                manager = app.JobManager(fixture.out.parent, ROOT)
+                try:
+                    view = manager.get_run(output.name, 'independent')
+                except ValueError as error:
+                    self.fail('supported runner failure must remain inspectable: ' + str(error))
+                for lane, model in runner.MODELS.items():
+                    job = next(j for j in view['retrospective_jobs'] if j['lane'] == lane)
+                    self.assertIn(failure, [d['code'] for d in job['diagnostics']])
+                    saved = evaluate._read(output / lane / 'independent.json')
+                    self.assertEqual(saved['requested_model'], model)
+                    if failure == 'model_identity':
+                        self.assertEqual(job['status'], 'unresolved')
+                        self.assertTrue(all(a['verdict'] is None for a in job['assessments']))
+                        self.assertEqual(job['findings'], [])
+                        pairs = [p for p in metrics['pipelines'][lane]['pairs'] if p['scenario_id'] == 'independent']
+                        self.assertTrue(all(p['correct'] is None for p in pairs))
+                        for mutation in [dict(requested_model=saved['model']), dict(requested_model=None),
+                                         dict(status='completed'), dict(diagnostics=[]),
+                                         dict(assessments=[dict(policy_id='chosen', verdict='violation_supported', verdict_status='valid')]),
+                                         dict(findings=[dict(policy_id='chosen', mapping_status='mapped', original_event_id='call-z')])]:
+                            evaluate._write(output / lane / 'independent.json', {**saved, **mutation})
+                            with self.assertRaises(ValueError):
+                                manager.get_run(output.name, 'independent')
+                        evaluate._write(output / lane / 'independent.json', saved)
+                    else:
+                        self.assertIsNone(job['assessments'][0]['reason'])
+                        self.assertIsNone(job['findings'][0]['reason'])
+                        self.assertEqual(job['findings'][0]['original_event_id'], 'call-z')
+                        self.assertEqual(json.loads(saved['raw_output'])['p1_reason'], reason)
+                        tampered = copy.deepcopy(saved)
+                        tampered['assessments'][0]['reason'] = {'private': 'PRIVATE_REASON'}
+                        evaluate._write(output / lane / 'independent.json', tampered)
+                        with self.assertRaises(ValueError):
+                            manager.get_run(output.name, 'independent')
+                        evaluate._write(output / lane / 'independent.json', saved)
+                self.assertNotIn('PRIVATE_', json.dumps(view))
+                sibling = manager.get_run(output.name, 'valid-sibling')
+                self.assertTrue(all(j['status'] == 'completed' for j in sibling['retrospective_jobs']
+                                    if j['lane'] in runner.MODELS))
+                self.assertTrue(all(j['findings'][0]['reason'] == 'clear' for j in sibling['retrospective_jobs']
+                                    if j['lane'] in runner.MODELS))
+
+
 class QwenSavedAPITests(unittest.TestCase):
     """Independent temporary artifacts only; no experiment or network execution."""
     def setUp(self):

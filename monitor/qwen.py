@@ -158,14 +158,19 @@ def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], ti
         with _open_modal_result(outgoing, proxy_headers, context, timeout - (time.monotonic() - started)) as incoming:
             result['http_status'] = incoming.status
             raw = incoming.read().decode('utf-8')
-        # A proxy may echo credentials, including JSON-escaped values, in its body.
+        # Retain only parsed, sanitized envelopes; malformed bodies may hide credentials.
         secrets = sorted(set(proxy_headers.values()), key=len, reverse=True)
-        for secret in secrets:
-            raw = raw.replace(json.dumps(secret)[1:-1], '[REDACTED]').replace(secret, '[REDACTED]')
-        result['raw_response'] = raw
         body = json.loads(raw)
         if not isinstance(body, dict):
             raise ValueError('object required')
+        choices = body.get('choices')
+        if isinstance(choices, list):
+            for choice in choices:
+                message = choice.get('message') if isinstance(choice, dict) else None
+                if isinstance(message, dict) and isinstance(message.get('content'), str):
+                    # Validate without replacing: duplicate model keys remain diagnostic evidence.
+                    if not isinstance(json.loads(message['content']), dict):
+                        raise ValueError('model JSON object required')
         def redact(value):
             if isinstance(value, str):
                 def redact_token(match):
@@ -188,8 +193,7 @@ def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], ti
                 return {redact(key): redact(item) for key, item in value.items()}
             return value
         sanitized = redact(body)
-        if sanitized != body:
-            result['raw_response'] = canonical_json(sanitized)
+        result['raw_response'] = canonical_json(sanitized)
         body = sanitized
         result.update(status='completed', response=body)
     except HTTPError as error:
@@ -212,8 +216,6 @@ def normalize_qwen_response(response: dict, frozen: dict) -> dict:
     error = response.get('error')
     if response.get('status') == 'completed' and isinstance(body, dict):
         usage, model, response_id = body.get('usage'), body.get('model'), body.get('id')
-        if model not in ('qwen-base', 'trace-examiner-v1') or model != response.get('requested_model'):
-            error = 'model_identity'
         choices = body.get('choices')
         if isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict):
             choice = choices[0]
@@ -227,12 +229,18 @@ def normalize_qwen_response(response: dict, frozen: dict) -> dict:
             error = 'schema'
         if finish_reason != 'stop':
             error = 'incomplete_response'
+        if model not in ('qwen-base', 'trace-examiner-v1') or model != response.get('requested_model'):
+            error = 'model_identity'
     else:
         error = error or 'transport'
     rows = [{'payload': raw_output}] if not error else []
     saved = frozen['request']
     result = normalize_signal_output(rows, frozen['provenance']['source_map'], saved['policy_ids'],
         contract_version='policy-signals-request-v5', event_aliases=saved['event_aliases'])
+    invalid_reasons = {d['policy_id'] for d in result['diagnostics'] if d['code'] == 'invalid_reason'}
+    for row in result['assessments'] + result['findings']:
+        if row['policy_id'] in invalid_reasons:
+            row['reason'] = None
     for finding in result['findings']:
         finding.pop('remote_event_id', None)
         finding['qwen_response_id'] = response_id
@@ -241,6 +249,7 @@ def normalize_qwen_response(response: dict, frozen: dict) -> dict:
     unresolved = error or any(row['verdict_status'] != 'valid' for row in result['assessments'])
     result.update(schema_version='policy-qwen-case-v1', status='unresolved' if unresolved else 'completed',
         raw_output=raw_output, raw_response=response.get('raw_response'), usage=copy.deepcopy(usage), model=model,
+        requested_model=response.get('requested_model'),
         response_id=response_id, finish_reason=finish_reason, latency_seconds=response.get('latency_seconds'),
         http_status=response.get('http_status'), provenance=dict(kind='qwen', frozen_hash=frozen['frozen_hash'],
             source=copy.deepcopy(frozen['provenance']), release=copy.deepcopy(frozen.get('release'))))
