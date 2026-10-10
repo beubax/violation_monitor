@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 import re
 import ssl
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, HTTPSHandler
+from urllib.request import Request
 
 from .data import _digest
 from .evaluate import _read, score_run, score_retrospective_lane, _latencies
-from .qwen import load_frozen_requests, build_qwen_request, call_qwen, normalize_qwen_response, persist_case, _NoRedirect
+from .qwen import load_frozen_requests, build_qwen_request, call_qwen, normalize_qwen_response, persist_case, _open_modal_result
 from .signals_reconcile import load_effective_results
 
 MODELS = {'codex_qwen_base': 'qwen-base', 'codex_qwen_tuned': 'trace-examiner-v1'}
@@ -41,11 +42,12 @@ def _destination(endpoint, proxy_headers):
 
 
 def _inventory(endpoint, proxy_headers):
-    """One authenticated GET, verified TLS, no redirects or credential-bearing errors."""
+    """One inventory GET plus bounded same-origin accepted-result retrieval."""
+    started = time.monotonic()
     try:
         context = ssl.create_default_context(cafile=os.environ.get('SSL_CERT_FILE'))
         request = Request(endpoint + '/v1/models', headers=proxy_headers, method='GET')
-        with build_opener(_NoRedirect(), HTTPSHandler(context=context)).open(request, timeout=900) as incoming:
+        with _open_modal_result(request, proxy_headers, context, 900 - (time.monotonic() - started)) as incoming:
             body = json.loads(incoming.read())
         return [row['id'] for row in body['data']]
     except HTTPError as error:

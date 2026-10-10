@@ -29,6 +29,8 @@ Displayed release metadata is **caller-supplied provenance**. Inventory names do
 
 Only after separate approval and all serving gates, the existing CLI accepts a root HTTPS origin; it appends `/v1/models` for inventory and `/v1/chat/completions` for calls. It requires a fresh output directory and never retries an unknown outcome.
 
+The original inventory GET or chat POST is sent once. Actual Modal cold startup returned303 with a same-origin result URL. The transport may retrieve that already accepted result using at most five GETs within the original budget for opening requests, only for303, the same HTTPS `.modal.run` origin/443 and original route, and exactly one nonempty `__modal_attempt_token` query value. Userinfo, fragments, other query fields, ports, paths, origins, schemes and redirect statuses are rejected. Result retrieval sends no POST/body and forwards proxy headers only to that verified origin; it creates no additional inference. Body reads retain socket idle timeouts rather than a separate whole-response wall-clock deadline. Keep opaque result URLs/tokens private. A failed/expired retrieval remains unresolved and must not trigger another inference attempt.
+
 ```sh
 python3 -m monitor.qwen_evaluate \
   --source-run /absolute/approved/frozen-source \

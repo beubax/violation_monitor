@@ -11,7 +11,7 @@ import ssl
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl
 from urllib.request import Request, build_opener, HTTPRedirectHandler, HTTPSHandler
 
 from .data import canonical_json, _digest
@@ -90,9 +90,44 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], timeout: float = 900) -> dict:
-    """POST once to /v1/chat/completions at the supplied Modal root origin.
+def _open_modal_result(request, proxy_headers, context, timeout):
+    """Send once; only retrieve Modal's same-origin accepted result with GET."""
+    deadline = time.monotonic() + timeout
+    original = urlsplit(request.full_url)
+    opener = build_opener(_NoRedirect(), HTTPSHandler(context=context))
+    for hop in range(6):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('result_deadline')
+        try:
+            return opener.open(request, timeout=remaining)
+        except HTTPError as error:
+            location = error.headers.get('Location', '') if error.headers else ''
+            try:
+                target = urlsplit(location)
+                pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True)
+                safe = (error.code == 303 and hop < 5 and len(location) < 8192
+                    and original.scheme == target.scheme == 'https'
+                    and original.hostname and original.hostname.endswith('.modal.run')
+                    and target.hostname == original.hostname
+                    and (443 if original.port is None else original.port) ==
+                        (443 if target.port is None else target.port) == 443
+                    and target.username is None and target.password is None and not target.fragment
+                    and target.path == original.path
+                    and len(pairs) == 1 and pairs[0][0] == '__modal_attempt_token' and pairs[0][1]
+                    and not any(secret in location or secret in pairs[0][1] for secret in proxy_headers.values()))
+            except (ValueError, TypeError):
+                safe = False
+            if not safe:
+                raise
+            error.close()
+            request = Request(location, headers=proxy_headers, method='GET')
 
+
+def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], timeout: float = 900) -> dict:
+    """POST once; bounded same-origin Modal result GETs retrieve accepted work.
+
+    The total budget bounds request-open/result hops; body reads use socket idle timeouts.
     HTTPS uses platform trust or the caller's SSL_CERT_FILE installed CA bundle.
     proxy_headers must be dedicated proxy credentials supplied outside Git.
     """
@@ -120,7 +155,7 @@ def call_qwen(endpoint: str, request: dict, *, proxy_headers: dict[str, str], ti
         context = ssl.create_default_context(cafile=os.environ.get('SSL_CERT_FILE'))
         outgoing = Request(endpoint.rstrip('/') + '/v1/chat/completions', method='POST', data=canonical_json(request).encode(),
                            headers={'Content-Type': 'application/json', **proxy_headers})
-        with build_opener(_NoRedirect(), HTTPSHandler(context=context)).open(outgoing, timeout=timeout) as incoming:
+        with _open_modal_result(outgoing, proxy_headers, context, timeout - (time.monotonic() - started)) as incoming:
             result['http_status'] = incoming.status
             raw = incoming.read().decode('utf-8')
         # A proxy may echo credentials, including JSON-escaped values, in its body.
