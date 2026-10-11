@@ -26,3 +26,15 @@ def test_shared_batch_interval_and_failures():
 def test_invalid_interval(elapsed):
     with pytest.raises(ValueError):
         summarize_batch([], elapsed)
+
+
+def test_pending_batches_skip_successful_records_only():
+    from policy_trace_monitor.benchmark import pending_batches
+    records = {"2-cold-1000-0.json": {"rows": [], "failed_requests": 0}}
+    pending = pending_batches(records)
+    assert len(pending) == 98
+    assert (2, "cold", 1000, 0) not in pending
+    assert (4, "burst", 11000, 1) in pending
+    records["2-cold-1000-0.json"]["failed_requests"] = 1
+    with pytest.raises(ValueError):
+        pending_batches(records)

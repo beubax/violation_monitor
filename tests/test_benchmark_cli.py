@@ -24,3 +24,13 @@ def test_result_directory_cannot_be_overwritten(tmp_path):
     assert result.returncode == 2
     assert "refusing overwrite" in result.stderr
     assert list(existing.iterdir()) == []
+
+
+def test_report_update_requires_existing_receipt(tmp_path):
+    benchmark = tmp_path / "benchmark.json"
+    benchmark.write_text("{}")
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/publish_report.py"),
+        "--benchmark", str(benchmark), "--receipt", str(tmp_path / "new.json"),
+        "--update-report", str(tmp_path / "missing.json")], capture_output=True, text=True)
+    assert result.returncode == 2
+    assert "existing report receipt" in result.stderr

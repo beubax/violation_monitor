@@ -12,7 +12,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from policy_trace_monitor.benchmark import summarize_batch, validate_condition
+from policy_trace_monitor.benchmark import summarize_batch, validate_condition, pending_batches
 
 
 def write_new(path, value):
@@ -65,7 +65,7 @@ def schema(count):
             "required": ["annotations"], "additionalProperties": False}
 
 
-async def run_engine(cap, destination, deadline):
+async def run_engine(cap, destination, deadline, conditions=None):
     from transformers import AutoTokenizer
     from vllm import SamplingParams
     from vllm.sampling_params import StructuredOutputsParams
@@ -161,14 +161,18 @@ async def run_engine(cap, destination, deadline):
         persist(f"{cap}-identity.json", dict(model_id=config["model_id"], model_revision=config["model_revision"],
                 adapter_release=config["release_id"], sequence_limit=cap, max_model_len=15360,
                 max_output_tokens=4096, engine_initialization_seconds=init_seconds))
-        await batch("cold", 1000, 0)
-        for profile in ("uncached", "burst", "cached", "output_heavy"):
-            for target in (1000, 4000, 8000, 11000):
-                for repetition in (0, 1):
-                    if time.monotonic() > deadline - 60:
-                        persist(f"{cap}-time-bound.json", {"status": "partial_time_bound"})
-                        return
-                    await asyncio.wait_for(batch(profile, target, repetition), timeout=max(1, deadline - time.monotonic() - 10))
+        selected = conditions if conditions is not None else [c for c in pending_batches({}) if c[0] == cap]
+        if not any(c[1] == "cold" for c in selected):
+            ids, _, count = workload(tokenizer, 1000, heavy=True)
+            warmup = await generate(ids, count)
+            persist(f"{cap}-excluded-warmup.json", warmup)
+            if warmup["finish_reason"] != "stop" or not warmup["schema_valid"]:
+                raise RuntimeError("resume warmup failed")
+        for _, profile, target, repetition in selected:
+            if time.monotonic() > deadline - 60:
+                persist(f"{cap}-time-bound.json", {"status": "partial_time_bound"})
+                return
+            await asyncio.wait_for(batch(profile, target, repetition), timeout=max(1, deadline - time.monotonic() - 10))
         memory = await engine.collective_rpc("observe_serving_memory", timeout=30)
         persist(f"{cap}-memory.json", memory)
     finally:
@@ -178,11 +182,20 @@ async def run_engine(cap, destination, deadline):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="New local result directory (must not exist)")
+    parser.add_argument("--resume-from", type=Path, help="Existing successful partial result; run missing batches only")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("output directory already exists; refusing overwrite")
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args.output.name):
         parser.error("output directory name must contain only letters, digits, underscore or hyphen")
+    previous = None
+    try:
+        previous = json.loads(args.resume_from.read_text()) if args.resume_from else None
+        conditions = pending_batches(previous["records"] if previous else {})
+    except (OSError, ValueError, KeyError, TypeError):
+        parser.error("resume result must contain successful benchmark records")
+    if not conditions:
+        parser.error("all benchmark batches already completed")
     import modal
     from modal_serve import image
     cloud_image = image.add_local_file(Path(__file__), "/opt/trace-examiner/scripts/modal_benchmark.py").add_local_file(ROOT / "src/policy_trace_monitor/benchmark.py", "/opt/trace-examiner/src/policy_trace_monitor/benchmark.py")
@@ -191,22 +204,25 @@ def main():
     volumes = {"/compile-cache": cache, "/model-cache": modal.Volume.from_name("trace-examiner-serving-model-cache"),
                "/releases": modal.Volume.from_name("trace-examiner-serving-releases").with_mount_options(read_only=True)}
 
-    @app.function(image=cloud_image, gpu="L4", cpu=2, memory=16384, timeout=1500, retries=0,
+    @app.function(image=cloud_image, gpu="L4", cpu=2, memory=16384, timeout=1800, retries=0,
                   max_containers=1, scaledown_window=2, include_source=False, serialized=True, volumes=volumes)
-    def measure(operation):
+    def measure(operation, conditions):
         import subprocess, time, os, json
         from pathlib import Path
         started = time.monotonic()
         destination = Path("/compile-cache/concurrency-benchmarks") / operation
         destination.mkdir(parents=True, exist_ok=False, mode=0o700)
-        deadline = started + 1460
+        deadline = started + 1760
         outcome = "completed"
-        for cap in (1, 2, 4):
+        for cap in (4, 2, 1):
+            selected = [c for c in conditions if c[0] == cap]
+            if not selected:
+                continue
             if time.monotonic() > deadline - 180:
                 outcome = "partial_time_bound"
                 break
             try:
-                code = subprocess.run(["python", "/opt/trace-examiner/scripts/modal_benchmark.py", "--engine", str(cap), str(destination), str(deadline)],
+                code = subprocess.run(["python", "/opt/trace-examiner/scripts/modal_benchmark.py", "--engine", str(cap), str(destination), str(deadline), json.dumps(selected)],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(1, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 cache.commit()
@@ -229,18 +245,30 @@ def main():
         raise RuntimeError("another Modal container is running; refusing GPU launch")
     args.output.mkdir(parents=True, mode=0o700)
     operation = args.output.name
-    write_new(args.output / "intent.json", {"operation": operation, "gpu_seconds_limit": 1500, "reserved_usd": 1.5, "retries": 0, "generation_limit": 195})
+    write_new(args.output / "intent.json", {"operation": operation, "gpu_seconds_limit": 1800, "reserved_usd": 1.5, "retries": 0, "conditions": conditions, "resume_from": str(args.resume_from) if args.resume_from else None})
     with modal.enable_output():
         with app.run(environment_name="main"):
-            result = measure.remote(operation)
+            result = measure.remote(operation, conditions)
     write_new(args.output / "result.json", result)
+    if previous:
+        merged = dict(previous["records"])
+        for name, record in result["records"].items():
+            if name in merged:
+                if isinstance(record, dict) and "rows" in record:
+                    raise ValueError("duplicate measured batch; refusing overwrite")
+                name = "followup-" + name
+            merged[name] = record
+        combined = {"status": "completed" if not pending_batches(merged) else result["status"],
+                    "elapsed_seconds": previous["elapsed_seconds"] + result["elapsed_seconds"], "records": merged,
+                    "attempts": [str(args.resume_from), str(args.output / "result.json")]}
+        write_new(args.output / "combined-result.json", combined)
     print(f"status: {result['status']}\noutput: {json.dumps(str(args.output / 'result.json'))}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--engine":
+    if len(sys.argv) == 6 and sys.argv[1] == "--engine":
         try:
-            asyncio.run(run_engine(int(sys.argv[2]), sys.argv[3], float(sys.argv[4])))
+            asyncio.run(run_engine(int(sys.argv[2]), sys.argv[3], float(sys.argv[4]), json.loads(sys.argv[5])))
         except Exception as error:
             write_new(Path(sys.argv[3]) / f"{sys.argv[2]}-error.json", {"error_type": type(error).__name__})
             raise SystemExit(1)

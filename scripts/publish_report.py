@@ -19,11 +19,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True, help="New private publication receipt")
+    parser.add_argument("--update-report", type=Path, help="Existing receipt: update that report and reuse quality runs")
     args = parser.parse_args()
     if not args.benchmark.is_file():
         parser.error("benchmark result does not exist")
     if args.receipt.exists():
         parser.error("publication receipt already exists; refusing duplicate report")
+    previous = None
+    if args.update_report:
+        try:
+            previous = json.loads(args.update_report.read_text())
+            assert previous["report_url"] and previous["report_id"]
+        except (OSError, ValueError, KeyError, AssertionError):
+            parser.error("existing report receipt must contain report URL and ID")
     import wandb
     import wandb_workspaces.reports.v2 as wr
     from wandb_workspaces.reports.v2 import interface
@@ -33,6 +41,10 @@ def main():
         raise ValueError("approved project not found")
     # shortcut: pinned reports SDK needs API injection; replace when it accepts a client parameter.
     interface._get_api = lambda: api
+    existing = wr.Report.from_url(previous["report_url"]) if previous else None
+    if existing:
+        assert existing.id == previous["report_id"]
+        assert len(existing.blocks) >= 9 and "Bounded inference benchmark" in existing.blocks[6].text
     benchmark = json.loads(args.benchmark.read_text())
     reports = {model: json.loads((ROOT / f"artifacts/private/{name}-validation-report.json").read_text())
                for model, name in (("base", "baseline"), ("tuned", "adapter"))}
@@ -60,10 +72,14 @@ def main():
         return run_id
 
     for model, source in reports.items():
+        if existing:
+            continue
         publish(f"PolicyGuardBench validation — {model}", "validation-report", validation_metrics(source),
                 {"model_kind": model, "dataset_fingerprint": source["identities"]["dataset"],
                  "split_fingerprint": source["identities"]["split"], "source_report_sha256": hashlib.sha256(json.dumps(source, sort_keys=True).encode()).hexdigest()})
     for lane, metrics in scenarios.items():
+        if existing:
+            continue
         publish(f"24 scenarios — {lane}", "scenario-report", metrics, {"lane": lane, "scenarios": 24})
 
     measured = [value for value in benchmark["records"].values() if isinstance(value, dict) and "rows" in value]
@@ -125,13 +141,14 @@ def main():
     benchmark_table = "| Cap | Profile | Input target | Repetition | Output tokens/s | TTFT (s) | Peak VRAM (MiB) |\n|---:|---|---:|---:|---:|---:|---:|\n"
     for row in table_rows:
         benchmark_table += f"| {row[0]} | {row[1]} | {row[2]} | {row[3]} | {row[7]:.2f} | {row[8]:.2f} | {row[10]:.0f} |\n"
-    burst_groups = {cap: [r for r in measured if r["sequence_limit"] == cap and r["profile"] == "burst"] for cap in (1, 2)}
+    burst_groups = {cap: [r for r in measured if r["sequence_limit"] == cap and r["profile"] == "burst"] for cap in (1, 2, 4)}
     recommendation = ""
     if all(len(rows) == 8 and all(r["failed_requests"] == 0 for r in rows) for rows in burst_groups.values()):
         rates = {cap: sum(r["generated_output_tokens"] for r in rows) / sum(r["batch_seconds"] for r in rows)
                  for cap, rows in burst_groups.items()}
         assert all(rate > 0 for rate in rates.values()), "successful burst throughput must be positive"
-        recommendation = f"\n\nAcross the matched four-client burst matrix, aggregate throughput was {rates[1]:.2f} tokens/s at cap1 and {rates[2]:.2f} at cap2 (total output tokens divided by total batch seconds). These measurements do not change the deployment, and two repetitions do not establish a universal ranking."
+        ranking = ", ".join(f"cap{cap}: {rate:.2f} tokens/s" for cap, rate in rates.items())
+        recommendation = f"\n\nAcross the matched four-client burst matrix: {ranking} (total output tokens divided by total batch seconds). These measurements do not change the deployment, and two repetitions do not establish a universal ranking."
     report = wr.Report(entity=ENTITY, project=PROJECT, title="TraceExaminer training quality and L4 inference", description=f"Evidence snapshot {tag}; aggregate-only report.", blocks=[
         wr.MarkdownBlock(text="# Experiment overview\nQwen3-4B-Instruct-2507, pinned revision cdbee75f17c01a7cc42f958dc650907174af0554. One epoch QLoRA SFT; rank16, alpha32, seven attention/MLP projections. NF4 double-quantized base and unmerged adapter on one Modal L4. Serving context remains 15,360 total tokens, reserving 4,096 output tokens. No deployment changes.\n\n## Training"),
         wr.PanelGrid(runsets=[wr.Runset(entity=ENTITY, project=PROJECT, filters=f'ID == "{TRAINING_ID}"')], panels=[
@@ -141,7 +158,7 @@ def main():
         wr.PanelGrid(runsets=[runset("validation-report")], panels=[wr.BarPlot(title="Default-threshold quality", metrics=["default/accuracy", "default/macro_f1", "default/violation_recall"])]),
         wr.MarkdownBlock(text="## Existing 24-scenario comparison\nLatest saved tuned rerun only; not a best-of-runs score. 152 scenario-policy pairs: 146 decisive and six uncertain gold labels. Conditional accuracy excludes unresolved judgments, so compare coverage and all-positive recall too. Many unselected negative policies count as correct routing misses; accuracy is not solely a judge score. Signals uses its saved pipeline, while Qwen receives the frozen union of Codex-selected policies and full trace. These are pipeline comparisons, not perfectly identical model protocols.\n\n" + scenario_table + "\nBoth Qwen models have zero credited event-localization findings despite valid JSON. The small synthetic set is not a statistically strong generalization claim; no human gold audit was performed."),
         wr.PanelGrid(runsets=[runset("scenario-report")], panels=[wr.BarPlot(title="Scenario detection and coverage", metrics=["conditional_accuracy", "precision", "all_positive_recall", "coverage"])]),
-        wr.MarkdownBlock(text=f"## Bounded inference benchmark\nStatus: **{benchmark['status']}**. {completed_conditions}/51 conditions have at least one recorded batch; {len(measured)}/99 planned measured batches. Missing cells are unmeasured, not zero. Caps 1/2/4; targets 1k/4k/8k/11k; two warm repetitions; four clients for bursts. Independent synthetic performance workload, not an accuracy benchmark. Output-heavy requests require ten substantive annotations versus two normally; 4,096 is an allowance, not proof of that output length.\n\nGPU job elapsed: {benchmark['elapsed_seconds']:.1f}s; 1,500-second bound, USD1.50 reserved, final provider billing may lag. Timings are server-engine only and exclude HTTP/TLS/Modal routing. Cold means a newly initialized engine sharing already-populated model/compiler caches, not a completely uncached deployment. Engine initialization seconds: {startup}. Prefix cache resets precede uncached/output-heavy/burst cases; priming is excluded from cached measurements. GPU samples are NVIDIA readings in the actual L4 container, not local laptop system charts.\n\n" + benchmark_table),
+        wr.MarkdownBlock(text=f"## Bounded inference benchmark\nStatus: **{benchmark['status']}**. {completed_conditions}/51 conditions have at least one recorded batch; {len(measured)}/99 planned measured batches. Missing cells are unmeasured, not zero. Caps 1/2/4; targets 1k/4k/8k/11k; two warm repetitions; four clients for bursts. Independent synthetic performance workload, not an accuracy benchmark. Output-heavy requests require ten substantive annotations versus two normally; 4,096 is an allowance, not proof of that output length.\n\nCombined GPU job elapsed: {benchmark['elapsed_seconds']:.1f}s across attempts. First attempt bounded at 1,500 seconds; follow-up bounded at 1,800 seconds, each with USD1.50 reserved; final provider billing may lag. Completed measurements were not repeated. The resumed cap2 engine's short warm-up is excluded. Timings are server-engine only and exclude HTTP/TLS/Modal routing. Cold means a newly initialized engine sharing already-populated model/compiler caches, not a completely uncached deployment. Engine initialization seconds: {startup}. Prefix cache resets precede uncached/output-heavy/burst cases; priming is excluded from cached measurements. GPU samples are NVIDIA readings in the actual L4 container, not local laptop system charts.\n\n" + benchmark_table),
         wr.PanelGrid(runsets=[runset("inference-curves")], panels=[
             wr.LinePlot(title="Aggregate output throughput", x="target_input_tokens", y=["aggregate_output_tokens_per_second"]),
             wr.LinePlot(title="First-token latency", x="target_input_tokens", y=["mean_ttft_seconds"]),
@@ -152,6 +169,10 @@ def main():
         wr.MarkdownBlock(text=f"[Full numeric batch table](https://wandb.ai/{ENTITY}/{PROJECT}/runs/{benchmark_id})\n\n## Limits\nTwo repetitions are insufficient for stable tail-latency estimates. No 8-way or 32k tests, HTTP load test, sustained load, or claim of full-output-token capacity. The pinned vLLM release remains restricted to trusted credential holders. Raw prompts, responses, labels, scenario IDs, and credentials are not uploaded in this report.")])
     if recommendation:
         report.blocks.insert(-1, wr.MarkdownBlock(text="## Sequence limit assessment" + recommendation))
+    if existing:
+        existing.blocks = existing.blocks[:6] + report.blocks[6:]
+        existing.description = report.description
+        report = existing
     report.save()
     verified = wr.Report.from_url(report.url)
     assert verified.title == report.title and verified.id == report.id

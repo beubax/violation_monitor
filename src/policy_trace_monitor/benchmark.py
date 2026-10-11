@@ -2,6 +2,21 @@
 import math
 
 
+def pending_batches(records):
+    planned = [(cap, "cold", 1000, 0) for cap in (1, 2, 4)] + [
+        (cap, profile, target, repetition)
+        for cap in (1, 2, 4) for profile in ("uncached", "burst", "cached", "output_heavy")
+        for target in (1000, 4000, 8000, 11000) for repetition in (0, 1)]
+    pending = []
+    for condition in planned:
+        name = "-".join(map(str, condition)) + ".json"
+        if name not in records:
+            pending.append(condition)
+        elif "rows" not in records[name] or records[name]["failed_requests"]:
+            raise ValueError("cannot resume failed benchmark measurements")
+    return pending
+
+
 def validate_condition(sequence_limit: int, input_tokens: int) -> None:
     if type(sequence_limit) is not int or sequence_limit not in (1, 2, 4):
         raise ValueError("sequence limit must be 1, 2, or 4")

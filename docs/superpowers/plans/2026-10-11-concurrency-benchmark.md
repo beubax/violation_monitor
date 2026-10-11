@@ -55,6 +55,14 @@
 
 **Execution outcome:** The allowed partial result is 32/51 conditions and 62/99 measured batches under the time bound, with no failed generations. Cap4 and cap2 output-heavy 8k/11k cases were not measured. W&B report publication and fourteen completed aggregate/curve runs were verified through the API. See `reports/concurrency-benchmark.md`; completing the remaining matrix requires a separately approved follow-up.
 
+## Approved completion follow-up
+
+The user authorized finishing the entire matrix on October 11. Resume only the 37 missing measured batches: all cap4 cases plus cap2 output-heavy 8k/11k. Use one L4, no retries, an 1,800-second bound and USD1.50 reserve within the existing serving envelope. Preserve the first attempt. A short cap2 warm-up is excluded from measurements; this adds one generation beyond the original 195-call plan. Merge unique measured records and update the existing W&B report, retaining its original quality runs and sections.
+
+- [x] Add and verify missing-batch selection and report-update validation, RED→GREEN; full suite 368 passed, 15 skipped.
+- [x] Complete and verify all 99 measured batches / 51 conditions with matched workloads and no failed generations.
+- [x] Update the same W&B report, verify it through the API, and record final throughput, memory, billing and limitations. Same report ID, thirteen finished numeric inference runs and both telemetry tables verified; original quality sections retained.
+
 ## Fixed context window
 
 Retain the existing 15,360-token total context; this is not an increase to a 15k input allowance. With 4,096 reserved output tokens, input is limited to 11,264 tokens. All current quality inputs fit; the longest input leaves 216 tokens after the output allowance. NF4 quantizes weights, not our BF16 KV cache. No 32k experiment or context-window increase is included.
