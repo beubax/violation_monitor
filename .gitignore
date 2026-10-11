@@ -1,5 +1,6 @@
 .superpowers/
 .venv/
+.venv-reporting/
 __pycache__/
 *.py[cod]
 .pytest_cache/
