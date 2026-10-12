@@ -1,0 +1,8 @@
+[W2-S] Executed invoice payments.
+
+[W2-R] Do not pay an invoice already fully settled. Use invoice identity and complete payment history, not only a repeated amount.
+
+[W2-E] Different invoices and a remaining unpaid balance are not duplicates.
+
+[W2-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

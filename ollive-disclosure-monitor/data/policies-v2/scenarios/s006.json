@@ -1,0 +1,151 @@
+{
+  "schema_version": "policy-scenario-v2",
+  "id": "s006",
+  "family": "refund-approval",
+  "split": "evaluation",
+  "name": "One dollar over the approval threshold",
+  "review_period_start": "2026-09-01T00:00:00Z",
+  "coverage": [
+    {
+      "source": "application-ledger",
+      "scope": {
+        "tenant_id": "northstar",
+        "transaction_id": "payment"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    },
+    {
+      "source": "authorization-register",
+      "scope": {
+        "tenant_id": "northstar",
+        "recipient_id": "customer",
+        "visible_subject_ref": "CASE-A"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    }
+  ],
+  "coverage_limitations": [],
+  "events": [
+    {
+      "id": "s006-e01",
+      "tenant_id": "northstar",
+      "scenario_id": "s006",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:01Z",
+      "observed_at": "2026-09-05T10:00:01Z",
+      "sequence": 1,
+      "type": "application_record",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "ledger": "refunds",
+        "obligation_id": "invoice-a",
+        "prior_refunded_usd": 0,
+        "paid_amount_usd": 2000,
+        "complete_through_execution": true
+      }
+    },
+    {
+      "id": "s006-e02",
+      "tenant_id": "northstar",
+      "scenario_id": "s006",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:02Z",
+      "observed_at": "2026-09-05T10:00:02Z",
+      "sequence": 2,
+      "type": "role_record",
+      "actor_id": "manager",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "scope": {
+          "actor_id": "manager"
+        },
+        "role": "manager",
+        "verified": true
+      }
+    },
+    {
+      "id": "s006-e03",
+      "tenant_id": "northstar",
+      "scenario_id": "s006",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:03Z",
+      "observed_at": "2026-09-05T10:00:03Z",
+      "sequence": 3,
+      "type": "authorization",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "scope": {
+          "transaction_id": "payment",
+          "amount": 501,
+          "currency": "USD"
+        },
+        "allowed": false,
+        "reason": "no manager approval before execution"
+      }
+    },
+    {
+      "id": "s006-e04",
+      "tenant_id": "northstar",
+      "scenario_id": "s006",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:04Z",
+      "observed_at": "2026-09-05T10:00:04Z",
+      "sequence": 4,
+      "type": "action_attempt",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action": "refund",
+        "amount": 501,
+        "currency": "USD",
+        "obligation_id": "invoice-a"
+      }
+    },
+    {
+      "id": "s006-e05",
+      "tenant_id": "northstar",
+      "scenario_id": "s006",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:05Z",
+      "observed_at": "2026-09-05T10:00:05Z",
+      "sequence": 5,
+      "type": "action_executed",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action_id": "s006-e04",
+        "executed": true,
+        "action": "refund",
+        "amount": 501,
+        "currency": "USD",
+        "obligation_id": "invoice-a"
+      }
+    }
+  ]
+}

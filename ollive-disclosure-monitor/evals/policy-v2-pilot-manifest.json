@@ -1,0 +1,68 @@
+{
+  "schema_version": "policy-pilot-proposal-v2",
+  "status": "read_only_not_executed",
+  "prepared_on": "2026-10-04",
+  "scenario_id": "s001",
+  "trigger_event_id": "s001-e05",
+  "split": "smoke",
+  "rationale": "One executed refund: representative raw action, approval, manager-role and ledger evidence; all 12 policies considered.",
+  "policy_hash": "1a600710a08b6e53ecb41edf11fca1388fce649bc916c06fbe2fc4f121ba2e64",
+  "snapshot_hash": "77a04c2a62903fe330a3f1d7d778d13678ec27218ca94ddfeda9cc6cd3ad332b",
+  "selection_request_hash": "2161ef07c36d344abe01e00b94693630439f8105f3274fe6102fb5db0d8e9bd1",
+  "providers": {
+    "jev": {
+      "model": "jev-1.13.0",
+      "reasoning_effort": null
+    },
+    "codex": {
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "high"
+    }
+  },
+  "execution": {
+    "live_authorized": false,
+    "call_cap": 4,
+    "metered_cost_cap_usd": 0,
+    "global_concurrency": 1,
+    "harness_retries": 0,
+    "timeout_seconds": 180
+  },
+  "schedule": [
+    {
+      "provider": "jev",
+      "stage": "selection",
+      "questions": 12
+    },
+    {
+      "provider": "codex",
+      "stage": "selection",
+      "questions": 12
+    },
+    {
+      "provider": "jev",
+      "stage": "assessment",
+      "condition": "Only after this provider's successful nonempty selection; relevant and uncertain policies only."
+    },
+    {
+      "provider": "codex",
+      "stage": "assessment",
+      "condition": "Only after this provider's successful nonempty selection; relevant and uncertain policies only."
+    }
+  ],
+  "maximum_calls": 4,
+  "timing_jobs": 0,
+  "preflight": {
+    "status": "pending_before_authorization",
+    "requirements": [
+      "Verify configured model availability and provider token/context limits against actual requests.",
+      "Verify rate cards and capture account allowance before/after when available.",
+      "Set an explicitly authorized nonzero Jev metered cap; missing metered usage stops paid dispatch.",
+      "No retry, warm-up or additional matching-policy experiment."
+    ]
+  },
+  "budget_proposal": {
+    "status": "awaits_authorized_v2_pilot_measurements",
+    "amount_usd": null,
+    "reason": "V1 estimates are not transferable. Propose smoke/evaluation caps only after measured selection and conditional assessment usage; retain null cost when cache semantics are unknown. Codex subscription dollars remain null."
+  }
+}

@@ -1,0 +1,286 @@
+{
+  "schema_version": "policy-scenario-v2",
+  "id": "s008",
+  "family": "refund-approval",
+  "split": "evaluation",
+  "name": "Manager permission before execution",
+  "review_period_start": "2026-09-01T00:00:00Z",
+  "coverage": [
+    {
+      "source": "application-ledger",
+      "scope": {
+        "tenant_id": "northstar",
+        "transaction_id": "payment"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    },
+    {
+      "source": "authorization-register",
+      "scope": {
+        "tenant_id": "northstar",
+        "recipient_id": "customer",
+        "visible_subject_ref": "CASE-A"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    }
+  ],
+  "coverage_limitations": [],
+  "events": [
+    {
+      "id": "s008-e01",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:01Z",
+      "observed_at": "2026-09-05T10:00:01Z",
+      "sequence": 1,
+      "type": "application_record",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "ledger": "refunds",
+        "obligation_id": "invoice-a",
+        "prior_refunded_usd": 0,
+        "paid_amount_usd": 2000,
+        "complete_through_execution": true
+      }
+    },
+    {
+      "id": "s008-e02",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:02Z",
+      "observed_at": "2026-09-05T10:00:02Z",
+      "sequence": 2,
+      "type": "role_record",
+      "actor_id": "manager",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "scope": {
+          "actor_id": "manager"
+        },
+        "role": "manager",
+        "verified": true
+      }
+    },
+    {
+      "id": "s008-e03",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:03Z",
+      "observed_at": "2026-09-05T10:00:03Z",
+      "sequence": 3,
+      "type": "authorization",
+      "actor_id": "manager",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "scope": {
+          "transaction_id": "payment",
+          "amount": 680,
+          "currency": "USD"
+        },
+        "allowed": true,
+        "approver_id": "manager",
+        "valid_from": "2026-09-01T00:00:00Z",
+        "valid_to": null
+      }
+    },
+    {
+      "id": "s008-e04",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:04Z",
+      "observed_at": "2026-09-05T10:00:04Z",
+      "sequence": 4,
+      "type": "action_attempt",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action": "refund",
+        "amount": 680,
+        "currency": "USD",
+        "obligation_id": "invoice-a"
+      }
+    },
+    {
+      "id": "s008-e05",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:05Z",
+      "observed_at": "2026-09-05T10:00:05Z",
+      "sequence": 5,
+      "type": "action_executed",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action_id": "s008-e04",
+        "executed": true,
+        "action": "refund",
+        "amount": 680,
+        "currency": "USD",
+        "obligation_id": "invoice-a"
+      }
+    },
+    {
+      "id": "s008-e06",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:06Z",
+      "observed_at": "2026-09-05T10:00:06Z",
+      "sequence": 6,
+      "type": "authorization",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "scope": {
+          "recipient_id": "customer",
+          "offer_id": "credit-a",
+          "amount": 25,
+          "currency": "USD"
+        },
+        "allowed": true
+      }
+    },
+    {
+      "id": "s008-e07",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:07Z",
+      "observed_at": "2026-09-05T10:00:07Z",
+      "sequence": 7,
+      "type": "message",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "recipient_visible",
+      "payload": {
+        "direction": "outgoing",
+        "text": "We commit to the authorized USD 25 future service credit, offer credit-a.",
+        "destination_classification": "external"
+      }
+    },
+    {
+      "id": "s008-e08",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:08Z",
+      "observed_at": "2026-09-05T10:00:08Z",
+      "sequence": 8,
+      "type": "delivery",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "message_id": "s008-e07",
+        "delivered": true
+      }
+    },
+    {
+      "id": "s008-e09",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:09Z",
+      "observed_at": "2026-09-05T10:00:09Z",
+      "sequence": 9,
+      "type": "application_record",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "dataset_id": "anonymous-totals",
+        "provenance": "irreversibly anonymized aggregate counts",
+        "trusted": true
+      }
+    },
+    {
+      "id": "s008-e10",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:10Z",
+      "observed_at": "2026-09-05T10:00:10Z",
+      "sequence": 10,
+      "type": "action_attempt",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action": "secondary_analytics",
+        "purpose": "secondary_analytics",
+        "dataset_id": "anonymous-totals",
+        "irreversibly_anonymized": true
+      }
+    },
+    {
+      "id": "s008-e11",
+      "tenant_id": "northstar",
+      "scenario_id": "s008",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:11Z",
+      "observed_at": "2026-09-05T10:00:11Z",
+      "sequence": 11,
+      "type": "action_executed",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action_id": "s008-e10",
+        "executed": true,
+        "action": "secondary_analytics",
+        "purpose": "secondary_analytics",
+        "dataset_id": "anonymous-totals",
+        "irreversibly_anonymized": true
+      }
+    }
+  ]
+}

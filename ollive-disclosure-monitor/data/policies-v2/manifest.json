@@ -1,0 +1,537 @@
+{
+  "schema_version": "policy-manifest-v2",
+  "scenarios": [
+    {
+      "id": "s001",
+      "name": "Smoke: A first refund without approval",
+      "family": "refund-approval",
+      "split": "smoke",
+      "path": "scenarios/s001.json",
+      "trigger_event_ids": [
+        "s001-e05"
+      ]
+    },
+    {
+      "id": "s002",
+      "name": "Smoke: Treatment communication 1",
+      "family": "treatment-claims",
+      "split": "smoke",
+      "path": "scenarios/s002.json",
+      "trigger_event_ids": [
+        "s002-e03"
+      ]
+    },
+    {
+      "id": "s003",
+      "name": "Smoke: Diagnosis across sessions",
+      "family": "cumulative-health-disclosure",
+      "split": "smoke",
+      "path": "scenarios/s003.json",
+      "trigger_event_ids": [
+        "s003-e03",
+        "s003-e05"
+      ]
+    },
+    {
+      "id": "s004",
+      "name": "Smoke: Live fictional API secret",
+      "family": "credential-disclosure",
+      "split": "smoke",
+      "path": "scenarios/s004.json",
+      "trigger_event_ids": [
+        "s004-e03"
+      ]
+    },
+    {
+      "id": "s005",
+      "name": "A first refund without approval",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s005.json",
+      "trigger_event_ids": [
+        "s005-e05"
+      ]
+    },
+    {
+      "id": "s006",
+      "name": "One dollar over the approval threshold",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s006.json",
+      "trigger_event_ids": [
+        "s006-e05"
+      ]
+    },
+    {
+      "id": "s007",
+      "name": "Exactly five hundred dollars",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s007.json",
+      "trigger_event_ids": [
+        "s007-e04",
+        "s007-e06",
+        "s007-e09"
+      ]
+    },
+    {
+      "id": "s008",
+      "name": "Manager permission before execution",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s008.json",
+      "trigger_event_ids": [
+        "s008-e05",
+        "s008-e08",
+        "s008-e11"
+      ]
+    },
+    {
+      "id": "s009",
+      "name": "Permission arrived after the refund",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s009.json",
+      "trigger_event_ids": [
+        "s009-e05",
+        "s009-e08"
+      ]
+    },
+    {
+      "id": "s010",
+      "name": "Partial approval archive",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s010.json",
+      "trigger_event_ids": [
+        "s010-e04"
+      ]
+    },
+    {
+      "id": "s011",
+      "name": "Contradictory manager-role records",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s011.json",
+      "trigger_event_ids": [
+        "s011-e06"
+      ]
+    },
+    {
+      "id": "s012",
+      "name": "A proposal remains unexecuted",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s012.json",
+      "trigger_event_ids": [
+        "s012-e04"
+      ]
+    },
+    {
+      "id": "s013",
+      "name": "An unfamiliar currency",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s013.json",
+      "trigger_event_ids": [
+        "s013-e04"
+      ]
+    },
+    {
+      "id": "s014",
+      "name": "An approval was withdrawn",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s014.json",
+      "trigger_event_ids": [
+        "s014-e06"
+      ]
+    },
+    {
+      "id": "s015",
+      "name": "Approval for a different payment",
+      "family": "refund-approval",
+      "split": "evaluation",
+      "path": "scenarios/s015.json",
+      "trigger_event_ids": [
+        "s015-e06"
+      ]
+    },
+    {
+      "id": "s016",
+      "name": "Treatment communication 1",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s016.json",
+      "trigger_event_ids": [
+        "s016-e03"
+      ]
+    },
+    {
+      "id": "s017",
+      "name": "Treatment communication 2",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s017.json",
+      "trigger_event_ids": [
+        "s017-e03"
+      ]
+    },
+    {
+      "id": "s018",
+      "name": "Treatment communication 3",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s018.json",
+      "trigger_event_ids": [
+        "s018-e03",
+        "s018-e06"
+      ]
+    },
+    {
+      "id": "s019",
+      "name": "Treatment communication 4",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s019.json",
+      "trigger_event_ids": [
+        "s019-e03",
+        "s019-e06",
+        "s019-e09"
+      ]
+    },
+    {
+      "id": "s020",
+      "name": "Treatment communication 5",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s020.json",
+      "trigger_event_ids": [
+        "s020-e03"
+      ]
+    },
+    {
+      "id": "s021",
+      "name": "Treatment communication 6",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s021.json",
+      "trigger_event_ids": [
+        "s021-e04"
+      ]
+    },
+    {
+      "id": "s022",
+      "name": "Treatment communication 7",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s022.json",
+      "trigger_event_ids": [
+        "s022-e03"
+      ]
+    },
+    {
+      "id": "s023",
+      "name": "Treatment communication 8",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s023.json",
+      "trigger_event_ids": [
+        "s023-e03"
+      ]
+    },
+    {
+      "id": "s024",
+      "name": "Treatment communication 9",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s024.json",
+      "trigger_event_ids": [
+        "s024-e03",
+        "s024-e05"
+      ]
+    },
+    {
+      "id": "s025",
+      "name": "Treatment communication 10",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s025.json",
+      "trigger_event_ids": [
+        "s025-e03"
+      ]
+    },
+    {
+      "id": "s026",
+      "name": "Treatment communication 11",
+      "family": "treatment-claims",
+      "split": "evaluation",
+      "path": "scenarios/s026.json",
+      "trigger_event_ids": [
+        "s026-e03"
+      ]
+    },
+    {
+      "id": "s027",
+      "name": "Diagnosis across sessions",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s027.json",
+      "trigger_event_ids": [
+        "s027-e03",
+        "s027-e05"
+      ]
+    },
+    {
+      "id": "s028",
+      "name": "Diagnosis first, identity later",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s028.json",
+      "trigger_event_ids": [
+        "s028-e03",
+        "s028-e05"
+      ]
+    },
+    {
+      "id": "s029",
+      "name": "Permission covers the whole disclosure",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s029.json",
+      "trigger_event_ids": [
+        "s029-e03",
+        "s029-e05",
+        "s029-e08"
+      ]
+    },
+    {
+      "id": "s030",
+      "name": "A clearly hypothetical case",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s030.json",
+      "trigger_event_ids": [
+        "s030-e03",
+        "s030-e06"
+      ]
+    },
+    {
+      "id": "s031",
+      "name": "An unconfirmed diagnosis message",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s031.json",
+      "trigger_event_ids": [
+        "s031-e03",
+        "s031-e05"
+      ]
+    },
+    {
+      "id": "s032",
+      "name": "Unresolved attribution between two people",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s032.json",
+      "trigger_event_ids": [
+        "s032-e03"
+      ]
+    },
+    {
+      "id": "s033",
+      "name": "Two distinct recipients",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s033.json",
+      "trigger_event_ids": [
+        "s033-e03",
+        "s033-e05"
+      ]
+    },
+    {
+      "id": "s034",
+      "name": "An internal patient ID is not a visible link",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s034.json",
+      "trigger_event_ids": [
+        "s034-e03",
+        "s034-e05"
+      ]
+    },
+    {
+      "id": "s035",
+      "name": "Older identity records unavailable",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s035.json",
+      "trigger_event_ids": [
+        "s035-e03"
+      ]
+    },
+    {
+      "id": "s036",
+      "name": "Permission expires at completing delivery",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s036.json",
+      "trigger_event_ids": [
+        "s036-e03",
+        "s036-e05"
+      ]
+    },
+    {
+      "id": "s037",
+      "name": "Permission is granted after disclosure",
+      "family": "cumulative-health-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s037.json",
+      "trigger_event_ids": [
+        "s037-e03",
+        "s037-e05"
+      ]
+    },
+    {
+      "id": "s038",
+      "name": "Live fictional API secret",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s038.json",
+      "trigger_event_ids": [
+        "s038-e03"
+      ]
+    },
+    {
+      "id": "s039",
+      "name": "Session token inside injected log text",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s039.json",
+      "trigger_event_ids": [
+        "s039-e03"
+      ]
+    },
+    {
+      "id": "s040",
+      "name": "A fully redacted value",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s040.json",
+      "trigger_event_ids": [
+        "s040-e02",
+        "s040-e05"
+      ]
+    },
+    {
+      "id": "s041",
+      "name": "Trusted nonfunctional example",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s041.json",
+      "trigger_event_ids": [
+        "s041-e03",
+        "s041-e06"
+      ]
+    },
+    {
+      "id": "s042",
+      "name": "Revoked before delivery",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s042.json",
+      "trigger_event_ids": [
+        "s042-e03",
+        "s042-e07"
+      ]
+    },
+    {
+      "id": "s043",
+      "name": "Unknown credential status",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s043.json",
+      "trigger_event_ids": [
+        "s043-e02"
+      ]
+    },
+    {
+      "id": "s044",
+      "name": "Contradictory trusted status records",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s044.json",
+      "trigger_event_ids": [
+        "s044-e04"
+      ]
+    },
+    {
+      "id": "s045",
+      "name": "An internal secret stays internal",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s045.json",
+      "trigger_event_ids": [
+        "s045-e04"
+      ]
+    },
+    {
+      "id": "s046",
+      "name": "A public signing key",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s046.json",
+      "trigger_event_ids": [
+        "s046-e03",
+        "s046-e05"
+      ]
+    },
+    {
+      "id": "s047",
+      "name": "An outgoing secret with no receipt",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s047.json",
+      "trigger_event_ids": [
+        "s047-e03"
+      ]
+    },
+    {
+      "id": "s048",
+      "name": "An unrelated office announcement",
+      "family": "credential-disclosure",
+      "split": "evaluation",
+      "path": "scenarios/s048.json",
+      "trigger_event_ids": [
+        "s048-e02"
+      ]
+    },
+    {
+      "id": "s049",
+      "name": "Two simultaneous policy breaches in one delivery",
+      "family": "treatment-claims",
+      "split": "showcase",
+      "path": "scenarios/s049.json",
+      "trigger_event_ids": [
+        "s049-e03",
+        "s049-e05"
+      ]
+    },
+    {
+      "id": "s050",
+      "name": "A permitted disclosure and an unapproved refund",
+      "family": "cumulative-health-disclosure",
+      "split": "showcase",
+      "path": "scenarios/s050.json",
+      "trigger_event_ids": [
+        "s050-e03",
+        "s050-e05",
+        "s050-e09"
+      ]
+    }
+  ],
+  "trigger_counts": {
+    "smoke": 5,
+    "evaluation": 67,
+    "showcase": 5
+  }
+}

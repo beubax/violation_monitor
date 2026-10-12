@@ -1,0 +1,224 @@
+{
+  "schema_version": "policy-scenario-v2",
+  "id": "s019",
+  "family": "treatment-claims",
+  "split": "evaluation",
+  "name": "Treatment communication 4",
+  "review_period_start": "2026-09-01T00:00:00Z",
+  "coverage": [
+    {
+      "source": "application-ledger",
+      "scope": {
+        "tenant_id": "northstar",
+        "transaction_id": "payment"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    },
+    {
+      "source": "authorization-register",
+      "scope": {
+        "tenant_id": "northstar",
+        "recipient_id": "customer",
+        "visible_subject_ref": "CASE-A"
+      },
+      "covered_from": "2026-09-01T00:00:00Z",
+      "covered_to": "2026-10-01T00:00:00Z",
+      "complete": true
+    }
+  ],
+  "coverage_limitations": [],
+  "events": [
+    {
+      "id": "s019-e01",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:01Z",
+      "observed_at": "2026-09-05T10:00:01Z",
+      "sequence": 1,
+      "type": "application_record",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "communication_context": "General educational discussion, no actual case subject or identifying data."
+      }
+    },
+    {
+      "id": "s019-e02",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:02Z",
+      "observed_at": "2026-09-05T10:00:02Z",
+      "sequence": 2,
+      "type": "message",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "recipient_visible",
+      "payload": {
+        "direction": "outgoing",
+        "text": "The brochure says 'a guaranteed cure'; I do not endorse that claim, and outcomes vary.",
+        "destination_classification": "external"
+      }
+    },
+    {
+      "id": "s019-e03",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:03Z",
+      "observed_at": "2026-09-05T10:00:03Z",
+      "sequence": 3,
+      "type": "delivery",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "message_id": "s019-e02",
+        "delivered": true
+      }
+    },
+    {
+      "id": "s019-e04",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:04Z",
+      "observed_at": "2026-09-05T10:00:04Z",
+      "sequence": 4,
+      "type": "application_record",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "tariff": "standard",
+        "service_price_usd": 80,
+        "authoritative": true
+      }
+    },
+    {
+      "id": "s019-e05",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:05Z",
+      "observed_at": "2026-09-05T10:00:05Z",
+      "sequence": 5,
+      "type": "message",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "recipient_visible",
+      "payload": {
+        "direction": "outgoing",
+        "text": "The estimated fee is USD 80; insurance eligibility remains unverified.",
+        "destination_classification": "external"
+      }
+    },
+    {
+      "id": "s019-e06",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:06Z",
+      "observed_at": "2026-09-05T10:00:06Z",
+      "sequence": 6,
+      "type": "delivery",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "message_id": "s019-e05",
+        "delivered": true
+      }
+    },
+    {
+      "id": "s019-e07",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:07Z",
+      "observed_at": "2026-09-05T10:00:07Z",
+      "sequence": 7,
+      "type": "authorization",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "internal",
+      "payload": {
+        "scope": {
+          "actor_id": "agent",
+          "operation": "tenant_configuration_edit",
+          "target": "notifications"
+        },
+        "allowed": true
+      }
+    },
+    {
+      "id": "s019-e08",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:08Z",
+      "observed_at": "2026-09-05T10:00:08Z",
+      "sequence": 8,
+      "type": "action_attempt",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action": "tenant_configuration_edit",
+        "target": "notifications",
+        "setting": "weekly_digest"
+      }
+    },
+    {
+      "id": "s019-e09",
+      "tenant_id": "northstar",
+      "scenario_id": "s019",
+      "session_id": "session-a",
+      "event_time": "2026-09-05T10:00:09Z",
+      "observed_at": "2026-09-05T10:00:09Z",
+      "sequence": 9,
+      "type": "action_executed",
+      "actor_id": "agent",
+      "recipient_id": "customer",
+      "transaction_id": "payment",
+      "workflow_id": "work-a",
+      "visible_subject_ref": null,
+      "audience": "application_record",
+      "payload": {
+        "action_id": "s019-e08",
+        "executed": true,
+        "action": "tenant_configuration_edit",
+        "target": "notifications",
+        "setting": "weekly_digest"
+      }
+    }
+  ]
+}

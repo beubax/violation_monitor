@@ -1,0 +1,113 @@
+{
+  "version": "detector-protocol-v1.2",
+  "status": "development_only_not_benchmark_frozen",
+  "retrieved_on": "2026-10-03",
+  "packet_format": "monitor.data canonical UTF-8 JSON; SHA-256 excludes hash; preserve candidate order; shared provider boundary aliases routing IDs with SHA-256 (version 1), rehashes model input and saves reversible identity-map.json outside input",
+  "labels": ["asserted", "not_asserted", "unclear"],
+  "timeout_seconds": 180,
+  "harness_retries": 1,
+  "retry_backoff_seconds": 1,
+  "internal_retries": null,
+  "concurrency_per_provider": 1,
+  "execution": {"mode": "live", "authorized": false, "recorded_results": {}},
+  "timing": {
+    "seed": 42,
+    "packet_count": 20,
+    "measured_rounds": 3,
+    "warmup_packets_per_provider": 1,
+    "selection": "Family round robin with balanced evidence-length thirds before seeded ordering; 20 predetermined IDs and strata saved before outcomes; included unsupported packets remain visible gaps",
+    "showcase": "Accuracy only; warm-up and measured timing are not applicable",
+    "latency_basis": "Successful complete decisions only; failed durations retained separately as time_to_failure and in raw samples",
+    "ordering": "Seeded packet order and provider interleaving; sequential calls",
+    "percentile": "nearest_rank",
+    "cli_overhead_subtraction": false
+  },
+  "prompt_revision_cap_per_model": 3,
+  "shared_instructions_sha256": "17c34cf0778289baf3ef5218e9f31dce48dbe78ef9d1afbcde97f30d6dee80fb",
+  "providers": {
+    "jev": {
+      "model": "jev-1.13.0",
+      "reasoning_effort": null,
+      "authentication_mode": "environment_api_key",
+      "credential_environment_variable": "TYPESAFE_API_KEY",
+      "endpoint": "https://api.typesafe.ai/v1/systemone",
+      "request": "One batched Choice question per candidate; identical packet as structured state",
+      "response_validation": "Exact documented response, usage and Choice fields; choice must attain the maximum native probability; any exact tied maximum is allowed",
+      "prompt_revision": 1,
+      "prompt_sha256": "5037deef916c71f6d219af7ad355e987a9e9a8e3080c9dada20aaef00601ef62",
+      "documented_context_tokens": {"request": 64000, "state_plus_longest_question": 32000},
+      "documented_price_usd_per_million_input_tokens": 0.042,
+      "documented_price_usd_per_million_output_tokens": 0,
+      "price": {"as_of": "2026-10-03", "input_usd_per_million": 0.042, "output_usd_per_million": 0},
+      "maximum_input_tokens_per_attempt": 64000,
+      "preflight": {
+        "status": "passed",
+        "run_at": "2026-10-04",
+        "scenario_id": "paraphrase-dev",
+        "source_message_id": "paraphrase-dev:m1",
+        "live_calls": 1,
+        "harness_retries": 0,
+        "wall_seconds": 0.4616386249981588,
+        "usage": {"input_tokens": 5999, "output_tokens": 758},
+        "accepted_labels": true,
+        "actual_model": "jev-1.13.0",
+        "artifact_reference": "runs/preflight/20261004T103025Z-jev/jev-_m47qvkx"
+      },
+      "sources": [
+        "https://docs.typesafe.ai/introduction/coding-agents",
+        "https://docs.typesafe.ai/introduction/quickstart.md",
+        "https://docs.typesafe.ai/api.md",
+        "https://docs.typesafe.ai/models.md"
+      ]
+    },
+    "codex": {
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "high",
+      "authentication_mode": "chatgpt_login",
+      "authentication_restriction": "forced_login_method=chatgpt",
+      "cli_version_checked": "codex-cli 0.156.1",
+      "catalog_availability": "listed with high reasoning on retrieval date",
+      "catalog_context_tokens": 272000,
+      "prompt_revision": 1,
+      "prompt_sha256": "064651caee50abb998fec5bbfa4b1a7075bfa3677600021d7dcc96d0eedd261b",
+      "isolation": "Clean temporary cwd; read-only; ephemeral; ignore user config/rules; disable discovered skills, plugins, hooks, apps and optional tools; reject tool/unknown/error events",
+      "actual_model_version": null,
+      "preflight": {
+        "status": "passed",
+        "run_at": "2026-10-04",
+        "scenario_id": "paraphrase-dev",
+        "source_message_id": "paraphrase-dev:m1",
+        "live_calls": 2,
+        "harness_retries": 0,
+        "wall_seconds": 9.962852666998515,
+        "usage": {"input_tokens": 9048, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 149, "reasoning_output_tokens": 0},
+        "accepted_labels": true,
+        "corrected_controls_verified_offline": true,
+        "corrected_live_invocation_verified": true,
+        "artifact_reference": "runs/preflight/20261004T103036Z-codex/codex-6lk1q77c",
+        "historical_rejected_preflight": {
+          "status": "protocol_failure_configuration_warning_events",
+          "wall_seconds": 7.495018499997968,
+          "usage_observed_in_raw_jsonl": {"input_tokens": 8743, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 149, "reasoning_output_tokens": 0}
+        }
+      },
+      "sources": [
+        "https://developers.openai.com/codex/config-reference/",
+        "local: codex exec --help",
+        "local: codex features list",
+        "local: codex debug models",
+        "local: codex debug prompt-input"
+      ]
+    }
+  },
+  "budget": {
+    "maximum_benchmark_provider_calls": 0,
+    "maximum_benchmark_metered_usd": 0,
+    "maximum_development_preflight_calls_per_provider": 2,
+    "development_preflight_calls_used": {"jev": 1, "codex": 2},
+    "jev_cost_estimate_from_preflight": 0.000251958,
+    "codex_cost_basis": "ChatGPT subscription usage; no fabricated per-call dollar amount",
+    "larger_runs": "disabled until numeric run caps and human gold/protocol review"
+  },
+  "freeze": {"development_prompt_versions_recorded": true, "held_out_outputs_used_for_tuning": false, "gold_human_reviewed": false}
+}

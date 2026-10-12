@@ -1,0 +1,31 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-10-12-wiki-policy-retrieval.md
+
+Authorization: user approved full 24-scenario evaluation, $25 ceiling, Codex subscription for all generation/retrieval/Codex judging; OpenAI API for embeddings only. Jev and Modal are metered.
+
+Ruling: work additively in the existing prototype checkout rather than create a worktree — uncommitted v3 data and runtime are required — isolation is a new experiment directory and preservation hashes, not a clean checkout.
+Ruling: one retrieval packet per scenario shared by four one-shot judges; no event loop and no automatic judge retries. Retrieval may use multiple tool turns.
+Ruling: use gpt-6.1-sol with low reasoning for subscription calls; "light" means low.
+Ruling: no commits of the dirty project; retain implementation and results locally for the user.
+
+Pre-flight: corpus -> compiler -> indexed wiki -> native MCP retrieval -> verified source packet -> identical judge evidence -> scoring. Old mapping remains evaluation-only and is not exposed to retrieval or judges.
+
+Tasks: setup in progress; corpus/index pending; retrieval/packet pending; 24-case run/report pending.
+
+2026-10-12 resume: user explicitly resumed overnight implementation. Corpus fixed to 30 documents: 24 expanded anchors + six distractors, target 800–1,500 words. Baseline: 350 existing Python tests passed in 47.416s. Compiler 1.4.2 installed; Node24.3.0, Codex0.162.1. No generation, compilation, or paid evaluation happened during pause.
+
+Task1 setup complete: local compiler pinned; preservation hashes saved; actual keys parent-only. Generation batches running subscription-backed.
+Integration ruling: embedding gateway must use stable loopback endpoint 127.0.0.1:8786 because llmwiki includes endpoint in index fingerprint. Initial compiled index used an ephemeral port and was correctly rejected as stale on retrieval; final compilation will rebuild embeddings at stable endpoint. Regression test observed RED (different ports) then GREEN after fix. Paid cost so far about USD0.00002034 for the initial seven real chunks.
+
+Fresh review completed before primary evaluation. Fixed compiler isolation, semantic topChunks/freshness checks, distractor false-positive scoring, verdict-gated event localization, and immutable experiment/cache provenance. Three scoring/cache regression tests observed RED then GREEN; focused suite now 16 passing. Stable-endpoint live semantic probe returned seven chunks with no warnings. Generation continues; no primary retrieval or judge dispatch yet.
+
+Corpus finished: exactly 30 documents, 40,462 words, 47,291 pinned-Qwen tokens, 24 original anchors preserved. A real MCP preflight exposed missing tool approval overrides; per-tool approval now explicitly permits only wiki_status/get_context_pack/read_page (no writes), regression RED then GREEN and live status call passed. Native ingest versions changed source names instead of replacing them, so archived the preliminary one-source wiki to artifacts/preflight-wiki and restarted a clean final wiki. Exact source inventory gate added. Final compilation running; no primary scenario calls yet.
+
+Final compilation succeeded: 30 sources, 35 concept pages, 203 embedded chunks. Live semantic preflight returned eight chunks. source-window-unavailable warning denotes unavailable/capped individual windows; packet validation still requires source-exposed substantive lines and verifies exact original excerpts. Primary retrieval started. A merged-range validation bug rejected citations separated only by whitespace; new regression RED→GREEN (18 focused tests), saved responses rematerialize without another model call. Retail-01 validated at 9,794 input tokens. All original source anchor bytes remain intact; wiki quotation formatting changes a multi-line blockquote but judge evidence is raw source, never wiki prose.
+
+Added two further scoring regressions (RED→GREEN): native MCP duplicates text/structured envelopes, counted only once; multi-paragraph requirement clauses include every bullet up to the next clause marker, not just their heading. Twenty focused tests now pass; full suite passed at 369 before the final clause test. Retrieval progress: 22 validated packets, maximum complete input 10,221 tokens. Cached validation fixes reuse saved responses without any repeated model dispatch. End-to-end positive-policy recall includes retrieval omissions; conditional accuracy remains separately labeled.
+
+Completed full run: 24 retrieval calls/packets, 96 one-shot judge outcomes. Valid contracts: Jev24, Codex24, baseQwen23, tunedQwen17; eight incomplete outputs retained, never retried. Required-clause recall96.1%, full known-clause sets20/24. Strict decisive-scenario accuracy (19 cases): Jev18/19, Codex18/19, base15/19, tuned12/19. Secondary individually validated rows and a 69-row paired Qwen diagnostic are reported separately; missing assessments are not repaired. Paired accuracy: base59/69, tuned64/69; tuned has fewer false positives but lower recall and worse completeness. This is not proof of overall improvement.
+
+Verification: all96 request payloads match their shared packet; all48 remote Qwen prompt token counts match local counts. All8675 original files unchanged. Embedding reservations all settled, estimated USD0.00074808; Jev usage USD0.005689866. GPU dispatch window approximately18minutes, reservationUSD5 remains conservative, actual invoice not reconciled. Modal deployment left online with zero active workers observed. No serving change, adapter upload, commit, or push. Final full Python suite371 passed; 21 focused boundary tests include partial-row diagnostics. Report: experiments/wiki-retrieval-v1/REPORT.md; private metrics/verification in artifacts/run-20261012.
+
+Final cache self-check: replayed all saved outcomes with the local clock advanced beyond the GPU dispatch window; no dispatch intents were added or changed and no model requests were needed. Cached CLI messages now explicitly say cached. Final full suite re-run: 371 passing in45.068s; focused21 passing after presentation-only changes. In-place checkout remains uncommitted on prototype; no new development branch or integration action is required.

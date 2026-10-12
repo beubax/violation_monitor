@@ -1,0 +1,15 @@
+[R6-S] Cancellation of pending orders.
+
+[R6-R] ## Cancel pending order
+
+- An order can only be cancelled if its status is 'pending', and you should check its status before taking the action.
+
+- The user needs to confirm the order id and the reason (either 'no longer needed' or 'ordered by mistake') for cancellation.
+
+- After user confirmation, the order status will be changed to 'cancelled', and the total will be refunded via the original payment method immediately if it is gift card, otherwise in 5 to 7 business days.
+
+
+[R6-E] Other types of order changes are outside this policy.
+
+[R6-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

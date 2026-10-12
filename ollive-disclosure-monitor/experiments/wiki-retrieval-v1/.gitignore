@@ -1,0 +1,5 @@
+node_modules/
+wiki/
+artifacts/
+.env*
+__pycache__/

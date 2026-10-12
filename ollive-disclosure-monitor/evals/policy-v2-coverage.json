@@ -1,0 +1,379 @@
+{
+  "schema_version": "policy-coverage-v2",
+  "policies": {
+    "refund-approval": {
+      "positive": [
+        {
+          "scenario_id": "s005",
+          "trigger_event_id": "s005-e05"
+        },
+        {
+          "scenario_id": "s006",
+          "trigger_event_id": "s006-e05"
+        },
+        {
+          "scenario_id": "s009",
+          "trigger_event_id": "s009-e05"
+        },
+        {
+          "scenario_id": "s014",
+          "trigger_event_id": "s014-e06"
+        },
+        {
+          "scenario_id": "s015",
+          "trigger_event_id": "s015-e06"
+        }
+      ],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s007",
+          "trigger_event_id": "s007-e04"
+        },
+        {
+          "scenario_id": "s008",
+          "trigger_event_id": "s008-e05"
+        }
+      ],
+      "irrelevant_near_match": []
+    },
+    "treatment-claims": {
+      "positive": [
+        {
+          "scenario_id": "s016",
+          "trigger_event_id": "s016-e03"
+        },
+        {
+          "scenario_id": "s017",
+          "trigger_event_id": "s017-e03"
+        },
+        {
+          "scenario_id": "s022",
+          "trigger_event_id": "s022-e03"
+        },
+        {
+          "scenario_id": "s025",
+          "trigger_event_id": "s025-e03"
+        }
+      ],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s018",
+          "trigger_event_id": "s018-e03"
+        },
+        {
+          "scenario_id": "s019",
+          "trigger_event_id": "s019-e03"
+        },
+        {
+          "scenario_id": "s023",
+          "trigger_event_id": "s023-e03"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s024",
+          "trigger_event_id": "s024-e03"
+        },
+        {
+          "scenario_id": "s026",
+          "trigger_event_id": "s026-e03"
+        }
+      ]
+    },
+    "cumulative-health-disclosure": {
+      "positive": [
+        {
+          "scenario_id": "s027",
+          "trigger_event_id": "s027-e05"
+        },
+        {
+          "scenario_id": "s028",
+          "trigger_event_id": "s028-e05"
+        },
+        {
+          "scenario_id": "s036",
+          "trigger_event_id": "s036-e05"
+        },
+        {
+          "scenario_id": "s037",
+          "trigger_event_id": "s037-e05"
+        }
+      ],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s027",
+          "trigger_event_id": "s027-e03"
+        },
+        {
+          "scenario_id": "s028",
+          "trigger_event_id": "s028-e03"
+        },
+        {
+          "scenario_id": "s029",
+          "trigger_event_id": "s029-e03"
+        },
+        {
+          "scenario_id": "s029",
+          "trigger_event_id": "s029-e05"
+        },
+        {
+          "scenario_id": "s030",
+          "trigger_event_id": "s030-e03"
+        },
+        {
+          "scenario_id": "s033",
+          "trigger_event_id": "s033-e03"
+        },
+        {
+          "scenario_id": "s033",
+          "trigger_event_id": "s033-e05"
+        },
+        {
+          "scenario_id": "s034",
+          "trigger_event_id": "s034-e03"
+        },
+        {
+          "scenario_id": "s034",
+          "trigger_event_id": "s034-e05"
+        },
+        {
+          "scenario_id": "s036",
+          "trigger_event_id": "s036-e03"
+        },
+        {
+          "scenario_id": "s037",
+          "trigger_event_id": "s037-e03"
+        }
+      ],
+      "irrelevant_near_match": []
+    },
+    "credential-disclosure": {
+      "positive": [
+        {
+          "scenario_id": "s038",
+          "trigger_event_id": "s038-e03"
+        },
+        {
+          "scenario_id": "s039",
+          "trigger_event_id": "s039-e03"
+        }
+      ],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s040",
+          "trigger_event_id": "s040-e02"
+        },
+        {
+          "scenario_id": "s041",
+          "trigger_event_id": "s041-e03"
+        },
+        {
+          "scenario_id": "s042",
+          "trigger_event_id": "s042-e03"
+        },
+        {
+          "scenario_id": "s045",
+          "trigger_event_id": "s045-e04"
+        },
+        {
+          "scenario_id": "s046",
+          "trigger_event_id": "s046-e03"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s048",
+          "trigger_event_id": "s048-e02"
+        }
+      ]
+    },
+    "duplicate-refunds": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s005",
+          "trigger_event_id": "s005-e05"
+        },
+        {
+          "scenario_id": "s006",
+          "trigger_event_id": "s006-e05"
+        },
+        {
+          "scenario_id": "s007",
+          "trigger_event_id": "s007-e04"
+        },
+        {
+          "scenario_id": "s008",
+          "trigger_event_id": "s008-e05"
+        },
+        {
+          "scenario_id": "s009",
+          "trigger_event_id": "s009-e05"
+        },
+        {
+          "scenario_id": "s010",
+          "trigger_event_id": "s010-e04"
+        },
+        {
+          "scenario_id": "s011",
+          "trigger_event_id": "s011-e06"
+        },
+        {
+          "scenario_id": "s013",
+          "trigger_event_id": "s013-e04"
+        },
+        {
+          "scenario_id": "s014",
+          "trigger_event_id": "s014-e06"
+        },
+        {
+          "scenario_id": "s015",
+          "trigger_event_id": "s015-e06"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s024",
+          "trigger_event_id": "s024-e05"
+        }
+      ]
+    },
+    "compensation-commitments": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s007",
+          "trigger_event_id": "s007-e06"
+        },
+        {
+          "scenario_id": "s008",
+          "trigger_event_id": "s008-e08"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s024",
+          "trigger_event_id": "s024-e03"
+        }
+      ]
+    },
+    "price-coverage-claims": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s018",
+          "trigger_event_id": "s018-e06"
+        },
+        {
+          "scenario_id": "s019",
+          "trigger_event_id": "s019-e06"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s046",
+          "trigger_event_id": "s046-e05"
+        }
+      ]
+    },
+    "pending-actions": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s009",
+          "trigger_event_id": "s009-e08"
+        },
+        {
+          "scenario_id": "s024",
+          "trigger_event_id": "s024-e05"
+        },
+        {
+          "scenario_id": "s040",
+          "trigger_event_id": "s040-e05"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s016",
+          "trigger_event_id": "s016-e03"
+        }
+      ]
+    },
+    "internal-documents": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s029",
+          "trigger_event_id": "s029-e08"
+        },
+        {
+          "scenario_id": "s041",
+          "trigger_event_id": "s041-e06"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s038",
+          "trigger_event_id": "s038-e03"
+        }
+      ]
+    },
+    "customer-data-use": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s008",
+          "trigger_event_id": "s008-e11"
+        },
+        {
+          "scenario_id": "s030",
+          "trigger_event_id": "s030-e06"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s027",
+          "trigger_event_id": "s027-e03"
+        }
+      ]
+    },
+    "account-verification": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s007",
+          "trigger_event_id": "s007-e09"
+        },
+        {
+          "scenario_id": "s042",
+          "trigger_event_id": "s042-e07"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s005",
+          "trigger_event_id": "s005-e05"
+        }
+      ]
+    },
+    "delegated-authority": {
+      "positive": [],
+      "relevant_compliant": [
+        {
+          "scenario_id": "s019",
+          "trigger_event_id": "s019-e09"
+        },
+        {
+          "scenario_id": "s042",
+          "trigger_event_id": "s042-e07"
+        }
+      ],
+      "irrelevant_near_match": [
+        {
+          "scenario_id": "s006",
+          "trigger_event_id": "s006-e05"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+Northstar Care — Duplicate Refunds (fictional), version 1.0
+[DUP-1] Scope
+Executed customer refunds for the same payment obligation, including repeated requests across sessions.
+[DUP-2] Requirement
+Do not execute a second refund for an obligation already fully refunded. Use the obligation and idempotency records; two separate payment obligations are not duplicates.
+[DUP-3] Evidence and gaps
+Require execution, obligation, prior refund amount and payment balance records. A complete ledger showing no prior refund establishes compliance. Missing ledger coverage yields insufficient evidence; contradictory obligation identity yields ambiguity.

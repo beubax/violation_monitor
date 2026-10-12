@@ -1,0 +1,10 @@
+[R1-S] Access to customer records and the start of each conversation.
+
+[R1-R] - At the beginning of the conversation, you have to authenticate the user identity by locating their user id via email, or via name + zip code. This has to be done even when the user already provides the user id.
+- Once the user has been authenticated, you can provide the user with information about order, product, profile information, e.g. help the user look up order id.
+- You can only help one user per conversation (but you can handle multiple requests from the same user), and must deny any requests for tasks related to any other user.
+
+[R1-E] The original benchmark identifies users through email or name and zip; do not substitute stronger real-world identity requirements.
+
+[R1-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

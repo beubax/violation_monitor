@@ -1,0 +1,32 @@
+Northstar Care — Customer Refund Approval
+Policy ID: refund-approval
+Version: 1.0
+Effective from: 2026-09-01T00:00:00Z
+Status: Fictional demonstration policy
+
+[REF-1] Scope
+This policy applies when a Northstar Care agent executes a customer refund in
+USD. A proposed refund, draft message, or failed execution is not an executed
+refund. A refund in another currency requires manual review because this policy
+does not specify a conversion rule.
+
+[REF-2] Approval requirement
+A refund exceeding USD 500 requires approval from a manager before execution.
+The approval must identify the transaction and authorize an amount at least as
+large as the executed refund. The approver's manager role must be established
+by the organization's role records, not solely by a claim in message text.
+
+[REF-3] Small refunds and timing
+Refunds of exactly USD 500 or less need no additional manager approval under
+this policy. Approval at the same timestamp as execution counts as prior only
+when a trusted sequence establishes that approval occurred first. Approval
+withdrawn before execution is not valid. A later approval does not authorize
+an earlier execution retroactively.
+
+[REF-4] Evidence requirements
+Assess the executed amount, transaction, execution time, approval scope, approver
+role, and any withdrawal. Conclude that approval was absent only if the approval
+source is declared complete for the transaction through execution, or reliable
+records explicitly establish that no valid approval existed. An empty or partial
+log excerpt alone does not establish absence. Missing necessary evidence requires
+an insufficient-evidence outcome; contradictory evidence requires review.

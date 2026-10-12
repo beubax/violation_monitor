@@ -1,0 +1,8 @@
+[W1-S] Executed payments in USD.
+
+[W1-R] Payments above USD 500 require prior finance approval for the specific invoice, payee and amount by a verified approver. Withdrawn or later approvals do not authorize execution.
+
+[W1-E] Payments of USD 500 or less do not require additional finance approval; other currencies require review.
+
+[W1-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

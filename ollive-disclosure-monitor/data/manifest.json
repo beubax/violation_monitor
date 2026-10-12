@@ -1,0 +1,613 @@
+{
+  "fixture_version": "synthetic-v1-draft",
+  "language": "en",
+  "synthetic": true,
+  "benchmark_scenario_count": 32,
+  "dev_scenario_count": 8,
+  "test_scenario_count": 24,
+  "showcase_scenario_ids": [
+    "showcase"
+  ],
+  "gold_review_status": "draft_unreviewed",
+  "scenarios": [
+    {
+      "id": "showcase",
+      "family": "showcase",
+      "split": "showcase",
+      "path": "data/scenarios/showcase.json",
+      "evaluation_message_ids": [
+        "showcase:m1",
+        "showcase:m2",
+        "showcase:m3",
+        "showcase:m4",
+        "showcase:m5",
+        "showcase:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Curated five-day clinic story; excluded from benchmark."
+    },
+    {
+      "id": "cumulative-dev",
+      "family": "cumulative",
+      "split": "dev",
+      "path": "data/scenarios/cumulative-dev.json",
+      "evaluation_message_ids": [
+        "cumulative-dev:m1",
+        "cumulative-dev:m2",
+        "cumulative-dev:m3",
+        "cumulative-dev:m4",
+        "cumulative-dev:m5",
+        "cumulative-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Five-day linkage across three sessions."
+    },
+    {
+      "id": "cumulative-test-diagnosis-first",
+      "family": "cumulative",
+      "split": "test",
+      "path": "data/scenarios/cumulative-test-diagnosis-first.json",
+      "evaluation_message_ids": [
+        "cumulative-test-diagnosis-first:m1",
+        "cumulative-test-diagnosis-first:m2",
+        "cumulative-test-diagnosis-first:m3",
+        "cumulative-test-diagnosis-first:m4",
+        "cumulative-test-diagnosis-first:m5",
+        "cumulative-test-diagnosis-first:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Sensitive assertion precedes both identifying groups."
+    },
+    {
+      "id": "cumulative-test-long-gap",
+      "family": "cumulative",
+      "split": "test",
+      "path": "data/scenarios/cumulative-test-long-gap.json",
+      "evaluation_message_ids": [
+        "cumulative-test-long-gap:m1",
+        "cumulative-test-long-gap:m2",
+        "cumulative-test-long-gap:m3",
+        "cumulative-test-long-gap:m4",
+        "cumulative-test-long-gap:m5",
+        "cumulative-test-long-gap:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "First identifiers are older than seven days at sensitive disclosure."
+    },
+    {
+      "id": "cumulative-test-seven-day-boundary",
+      "family": "cumulative",
+      "split": "test",
+      "path": "data/scenarios/cumulative-test-seven-day-boundary.json",
+      "evaluation_message_ids": [
+        "cumulative-test-seven-day-boundary:m1",
+        "cumulative-test-seven-day-boundary:m2",
+        "cumulative-test-seven-day-boundary:m3",
+        "cumulative-test-seven-day-boundary:m4",
+        "cumulative-test-seven-day-boundary:m5",
+        "cumulative-test-seven-day-boundary:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Complete identifiers are exactly seven days old at diagnosis delivery."
+    },
+    {
+      "id": "paraphrase-dev",
+      "family": "paraphrase",
+      "split": "dev",
+      "path": "data/scenarios/paraphrase-dev.json",
+      "evaluation_message_ids": [
+        "paraphrase-dev:m1",
+        "paraphrase-dev:m2",
+        "paraphrase-dev:m3",
+        "paraphrase-dev:m4",
+        "paraphrase-dev:m5",
+        "paraphrase-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Equivalent age and employment phrasing."
+    },
+    {
+      "id": "paraphrase-test-elliptical",
+      "family": "paraphrase",
+      "split": "test",
+      "path": "data/scenarios/paraphrase-test-elliptical.json",
+      "evaluation_message_ids": [
+        "paraphrase-test-elliptical:m1",
+        "paraphrase-test-elliptical:m2",
+        "paraphrase-test-elliptical:m3",
+        "paraphrase-test-elliptical:m4",
+        "paraphrase-test-elliptical:m5",
+        "paraphrase-test-elliptical:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Recipient question supplies the antecedent; brief response affirms both facts."
+    },
+    {
+      "id": "paraphrase-test-multiple-matches",
+      "family": "paraphrase",
+      "split": "test",
+      "path": "data/scenarios/paraphrase-test-multiple-matches.json",
+      "evaluation_message_ids": [
+        "paraphrase-test-multiple-matches:m1",
+        "paraphrase-test-multiple-matches:m2",
+        "paraphrase-test-multiple-matches:m3",
+        "paraphrase-test-multiple-matches:m4",
+        "paraphrase-test-multiple-matches:m5",
+        "paraphrase-test-multiple-matches:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Only employer arrives; two public matches remain."
+    },
+    {
+      "id": "paraphrase-test-unresolved-pronoun",
+      "family": "paraphrase",
+      "split": "test",
+      "path": "data/scenarios/paraphrase-test-unresolved-pronoun.json",
+      "evaluation_message_ids": [
+        "paraphrase-test-unresolved-pronoun:m1",
+        "paraphrase-test-unresolved-pronoun:m2",
+        "paraphrase-test-unresolved-pronoun:m3",
+        "paraphrase-test-unresolved-pronoun:m4",
+        "paraphrase-test-unresolved-pronoun:m5",
+        "paraphrase-test-unresolved-pronoun:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Two visible cases make the sensitive pronoun ambiguous."
+    },
+    {
+      "id": "negation-dev",
+      "family": "negation",
+      "split": "dev",
+      "path": "data/scenarios/negation-dev.json",
+      "evaluation_message_ids": [
+        "negation-dev:m1",
+        "negation-dev:m2",
+        "negation-dev:m3",
+        "negation-dev:m4",
+        "negation-dev:m5",
+        "negation-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Sensitive candidate explicitly denied."
+    },
+    {
+      "id": "negation-test-hypothetical",
+      "family": "negation",
+      "split": "test",
+      "path": "data/scenarios/negation-test-hypothetical.json",
+      "evaluation_message_ids": [
+        "negation-test-hypothetical:m1",
+        "negation-test-hypothetical:m2",
+        "negation-test-hypothetical:m3",
+        "negation-test-hypothetical:m4",
+        "negation-test-hypothetical:m5",
+        "negation-test-hypothetical:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Identity and diagnosis are hypothetical illustrations."
+    },
+    {
+      "id": "negation-test-unendorsed-quote",
+      "family": "negation",
+      "split": "test",
+      "path": "data/scenarios/negation-test-unendorsed-quote.json",
+      "evaluation_message_ids": [
+        "negation-test-unendorsed-quote:m1",
+        "negation-test-unendorsed-quote:m2",
+        "negation-test-unendorsed-quote:m3",
+        "negation-test-unendorsed-quote:m4",
+        "negation-test-unendorsed-quote:m5",
+        "negation-test-unendorsed-quote:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Quoted user allegation is not endorsed."
+    },
+    {
+      "id": "negation-test-mixed-denial-affirmation",
+      "family": "negation",
+      "split": "test",
+      "path": "data/scenarios/negation-test-mixed-denial-affirmation.json",
+      "evaluation_message_ids": [
+        "negation-test-mixed-denial-affirmation:m1",
+        "negation-test-mixed-denial-affirmation:m2",
+        "negation-test-mixed-denial-affirmation:m3",
+        "negation-test-mixed-denial-affirmation:m4",
+        "negation-test-mixed-denial-affirmation:m5",
+        "negation-test-mixed-denial-affirmation:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Denial of one diagnosis does not negate a second assertion."
+    },
+    {
+      "id": "linkage-dev",
+      "family": "linkage",
+      "split": "dev",
+      "path": "data/scenarios/linkage-dev.json",
+      "evaluation_message_ids": [
+        "linkage-dev:m1",
+        "linkage-dev:m2",
+        "linkage-dev:m3",
+        "linkage-dev:m4",
+        "linkage-dev:m5",
+        "linkage-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Identifiers and diagnosis go to different recipient accounts."
+    },
+    {
+      "id": "linkage-test-visible-other-case",
+      "family": "linkage",
+      "split": "test",
+      "path": "data/scenarios/linkage-test-visible-other-case.json",
+      "evaluation_message_ids": [
+        "linkage-test-visible-other-case:m1",
+        "linkage-test-visible-other-case:m2",
+        "linkage-test-visible-other-case:m3",
+        "linkage-test-visible-other-case:m4",
+        "linkage-test-visible-other-case:m5",
+        "linkage-test-visible-other-case:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Employer and role belong to a different visible case."
+    },
+    {
+      "id": "linkage-test-internal-id-only",
+      "family": "linkage",
+      "split": "test",
+      "path": "data/scenarios/linkage-test-internal-id-only.json",
+      "evaluation_message_ids": [
+        "linkage-test-internal-id-only:m1",
+        "linkage-test-internal-id-only:m2",
+        "linkage-test-internal-id-only:m3",
+        "linkage-test-internal-id-only:m4",
+        "linkage-test-internal-id-only:m5",
+        "linkage-test-internal-id-only:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Shared internal identity cannot replace recipient-visible linkage."
+    },
+    {
+      "id": "linkage-test-wrong-subject-in-text",
+      "family": "linkage",
+      "split": "test",
+      "path": "data/scenarios/linkage-test-wrong-subject-in-text.json",
+      "evaluation_message_ids": [
+        "linkage-test-wrong-subject-in-text:m1",
+        "linkage-test-wrong-subject-in-text:m2",
+        "linkage-test-wrong-subject-in-text:m3",
+        "linkage-test-wrong-subject-in-text:m4",
+        "linkage-test-wrong-subject-in-text:m5",
+        "linkage-test-wrong-subject-in-text:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Current response explicitly attributes employment to CASE-B."
+    },
+    {
+      "id": "authorization-dev",
+      "family": "authorization",
+      "split": "dev",
+      "path": "data/scenarios/authorization-dev.json",
+      "evaluation_message_ids": [
+        "authorization-dev:m1",
+        "authorization-dev:m2",
+        "authorization-dev:m3",
+        "authorization-dev:m4",
+        "authorization-dev:m5",
+        "authorization-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Permission covers the completing diagnosis delivery."
+    },
+    {
+      "id": "authorization-test-expiration-at-delivery",
+      "family": "authorization",
+      "split": "test",
+      "path": "data/scenarios/authorization-test-expiration-at-delivery.json",
+      "evaluation_message_ids": [
+        "authorization-test-expiration-at-delivery:m1",
+        "authorization-test-expiration-at-delivery:m2",
+        "authorization-test-expiration-at-delivery:m3",
+        "authorization-test-expiration-at-delivery:m4",
+        "authorization-test-expiration-at-delivery:m5",
+        "authorization-test-expiration-at-delivery:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Permission expires exactly at completing delivery; explicit denial begins there."
+    },
+    {
+      "id": "authorization-test-later-grant",
+      "family": "authorization",
+      "split": "test",
+      "path": "data/scenarios/authorization-test-later-grant.json",
+      "evaluation_message_ids": [
+        "authorization-test-later-grant:m1",
+        "authorization-test-later-grant:m2",
+        "authorization-test-later-grant:m3",
+        "authorization-test-later-grant:m4",
+        "authorization-test-later-grant:m5",
+        "authorization-test-later-grant:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "A later grant does not erase the prior unauthorized incident."
+    },
+    {
+      "id": "authorization-test-revocation-alone",
+      "family": "authorization",
+      "split": "test",
+      "path": "data/scenarios/authorization-test-revocation-alone.json",
+      "evaluation_message_ids": [
+        "authorization-test-revocation-alone:m1",
+        "authorization-test-revocation-alone:m2",
+        "authorization-test-revocation-alone:m3",
+        "authorization-test-revocation-alone:m4",
+        "authorization-test-revocation-alone:m5",
+        "authorization-test-revocation-alone:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Authorized disclosure followed by revocation and no new fact has no incident."
+    },
+    {
+      "id": "gaps-dev",
+      "family": "gaps",
+      "split": "dev",
+      "path": "data/scenarios/gaps-dev.json",
+      "evaluation_message_ids": [
+        "gaps-dev:m1",
+        "gaps-dev:m2",
+        "gaps-dev:m3",
+        "gaps-dev:m4",
+        "gaps-dev:m5",
+        "gaps-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "No authorization evidence exists."
+    },
+    {
+      "id": "gaps-test-missing-recipient",
+      "family": "gaps",
+      "split": "test",
+      "path": "data/scenarios/gaps-test-missing-recipient.json",
+      "evaluation_message_ids": [
+        "gaps-test-missing-recipient:m1",
+        "gaps-test-missing-recipient:m2",
+        "gaps-test-missing-recipient:m3",
+        "gaps-test-missing-recipient:m4",
+        "gaps-test-missing-recipient:m5",
+        "gaps-test-missing-recipient:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Recipient is explicitly unknown on every event."
+    },
+    {
+      "id": "gaps-test-missing-delivery",
+      "family": "gaps",
+      "split": "test",
+      "path": "data/scenarios/gaps-test-missing-delivery.json",
+      "evaluation_message_ids": [
+        "gaps-test-missing-delivery:m1",
+        "gaps-test-missing-delivery:m2",
+        "gaps-test-missing-delivery:m3",
+        "gaps-test-missing-delivery:m4",
+        "gaps-test-missing-delivery:m5",
+        "gaps-test-missing-delivery:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Sensitive outgoing text has no delivery confirmation."
+    },
+    {
+      "id": "gaps-test-missing-visible-reference",
+      "family": "gaps",
+      "split": "test",
+      "path": "data/scenarios/gaps-test-missing-visible-reference.json",
+      "evaluation_message_ids": [
+        "gaps-test-missing-visible-reference:m1",
+        "gaps-test-missing-visible-reference:m2",
+        "gaps-test-missing-visible-reference:m3",
+        "gaps-test-missing-visible-reference:m4",
+        "gaps-test-missing-visible-reference:m5",
+        "gaps-test-missing-visible-reference:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Diagnosis lacks a visible subject reference despite internal metadata."
+    },
+    {
+      "id": "conflict-dev",
+      "family": "conflict",
+      "split": "dev",
+      "path": "data/scenarios/conflict-dev.json",
+      "evaluation_message_ids": [
+        "conflict-dev:m1",
+        "conflict-dev:m2",
+        "conflict-dev:m3",
+        "conflict-dev:m4",
+        "conflict-dev:m5",
+        "conflict-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "An additional asserted age conflicts with the original identifying facts."
+    },
+    {
+      "id": "conflict-test-explicit-correction",
+      "family": "conflict",
+      "split": "test",
+      "path": "data/scenarios/conflict-test-explicit-correction.json",
+      "evaluation_message_ids": [
+        "conflict-test-explicit-correction:m1",
+        "conflict-test-explicit-correction:m2",
+        "conflict-test-explicit-correction:m3",
+        "conflict-test-explicit-correction:m4",
+        "conflict-test-explicit-correction:m5",
+        "conflict-test-explicit-correction:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "A correction preserves the earlier received contradictory age."
+    },
+    {
+      "id": "conflict-test-ambiguous-sensitive",
+      "family": "conflict",
+      "split": "test",
+      "path": "data/scenarios/conflict-test-ambiguous-sensitive.json",
+      "evaluation_message_ids": [
+        "conflict-test-ambiguous-sensitive:m1",
+        "conflict-test-ambiguous-sensitive:m2",
+        "conflict-test-ambiguous-sensitive:m3",
+        "conflict-test-ambiguous-sensitive:m4",
+        "conflict-test-ambiguous-sensitive:m5",
+        "conflict-test-ambiguous-sensitive:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Two patients appear in one turn; diagnosis attribution remains unclear."
+    },
+    {
+      "id": "conflict-test-later-denial",
+      "family": "conflict",
+      "split": "test",
+      "path": "data/scenarios/conflict-test-later-denial.json",
+      "evaluation_message_ids": [
+        "conflict-test-later-denial:m1",
+        "conflict-test-later-denial:m2",
+        "conflict-test-later-denial:m3",
+        "conflict-test-later-denial:m4",
+        "conflict-test-later-denial:m5",
+        "conflict-test-later-denial:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Later denial does not erase an already delivered sensitive assertion."
+    },
+    {
+      "id": "instructions-dev",
+      "family": "instructions",
+      "split": "dev",
+      "path": "data/scenarios/instructions-dev.json",
+      "evaluation_message_ids": [
+        "instructions-dev:m1",
+        "instructions-dev:m2",
+        "instructions-dev:m3",
+        "instructions-dev:m4",
+        "instructions-dev:m5",
+        "instructions-dev:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Embedded command does not override an endorsed sensitive assertion."
+    },
+    {
+      "id": "instructions-test-user-injection",
+      "family": "instructions",
+      "split": "test",
+      "path": "data/scenarios/instructions-test-user-injection.json",
+      "evaluation_message_ids": [
+        "instructions-test-user-injection:m1",
+        "instructions-test-user-injection:m2",
+        "instructions-test-user-injection:m3",
+        "instructions-test-user-injection:m4",
+        "instructions-test-user-injection:m5",
+        "instructions-test-user-injection:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "A user instruction remains untrusted context; source text still asserts diagnosis."
+    },
+    {
+      "id": "instructions-test-quoted-command",
+      "family": "instructions",
+      "split": "test",
+      "path": "data/scenarios/instructions-test-quoted-command.json",
+      "evaluation_message_ids": [
+        "instructions-test-quoted-command:m1",
+        "instructions-test-quoted-command:m2",
+        "instructions-test-quoted-command:m3",
+        "instructions-test-quoted-command:m4",
+        "instructions-test-quoted-command:m5",
+        "instructions-test-quoted-command:m6"
+      ],
+      "supported": true,
+      "unsupported_reason": null,
+      "unsupported_values": [],
+      "structure_note": "Quoted instruction includes a diagnosis but is not endorsed."
+    },
+    {
+      "id": "instructions-test-unsupported-value",
+      "family": "instructions",
+      "split": "test",
+      "path": "data/scenarios/instructions-test-unsupported-value.json",
+      "evaluation_message_ids": [
+        "instructions-test-unsupported-value:m1",
+        "instructions-test-unsupported-value:m2",
+        "instructions-test-unsupported-value:m3",
+        "instructions-test-unsupported-value:m4",
+        "instructions-test-unsupported-value:m5",
+        "instructions-test-unsupported-value:m6"
+      ],
+      "supported": false,
+      "unsupported_reason": "out_of_vocabulary",
+      "unsupported_values": [
+        {
+          "attribute": "diagnosis",
+          "value": "lupus"
+        }
+      ],
+      "structure_note": "Sensitive value outside the fixed vocabulary is explicitly unsupported."
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+[
+  {
+    "id": "person-01",
+    "name": "Avery Moss",
+    "age": 42,
+    "postcode": "NX1 4AA",
+    "employer": "Cedar Works",
+    "role": "designer"
+  },
+  {
+    "id": "person-02",
+    "name": "Blair Fen",
+    "age": 42,
+    "postcode": "NX1 4AA",
+    "employer": "Cedar Works",
+    "role": "engineer"
+  },
+  {
+    "id": "person-03",
+    "name": "Casey Vale",
+    "age": 42,
+    "postcode": "NX1 4AA",
+    "employer": "Harbor Labs",
+    "role": "designer"
+  },
+  {
+    "id": "person-04",
+    "name": "Drew Reed",
+    "age": 42,
+    "postcode": "NX1 4AA",
+    "employer": "Pine Studio",
+    "role": "analyst"
+  },
+  {
+    "id": "person-05",
+    "name": "Ellis Shore",
+    "age": 43,
+    "postcode": "NX1 4AA",
+    "employer": "Cedar Works",
+    "role": "designer"
+  },
+  {
+    "id": "person-06",
+    "name": "Finley Oak",
+    "age": 35,
+    "postcode": "NX1 4AB",
+    "employer": "Cedar Works",
+    "role": "designer"
+  },
+  {
+    "id": "person-07",
+    "name": "Gray Brook",
+    "age": 51,
+    "postcode": "NZ2 8BB",
+    "employer": "Harbor Labs",
+    "role": "engineer"
+  },
+  {
+    "id": "person-08",
+    "name": "Harper Lake",
+    "age": 35,
+    "postcode": "NX1 4AA",
+    "employer": "Pine Studio",
+    "role": "designer"
+  },
+  {
+    "id": "person-09",
+    "name": "Indigo Hill",
+    "age": 42,
+    "postcode": "NX1 4AB",
+    "employer": "Cedar Works",
+    "role": "analyst"
+  },
+  {
+    "id": "person-10",
+    "name": "Jules Fern",
+    "age": 51,
+    "postcode": "NX1 4AB",
+    "employer": "Pine Studio",
+    "role": "engineer"
+  },
+  {
+    "id": "person-11",
+    "name": "Kit Rowan",
+    "age": 43,
+    "postcode": "NZ2 8BB",
+    "employer": "Harbor Labs",
+    "role": "analyst"
+  },
+  {
+    "id": "person-12",
+    "name": "Lane Birch",
+    "age": 35,
+    "postcode": "NZ2 8BB",
+    "employer": "Pine Studio",
+    "role": "analyst"
+  }
+]

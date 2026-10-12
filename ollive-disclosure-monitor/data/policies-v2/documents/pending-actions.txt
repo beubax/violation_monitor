@@ -1,0 +1,7 @@
+Northstar Care — Accurate Action Status (fictional), version 1.0
+[PND-1] Scope
+Delivered communications asserting or describing the completion status of an operational action. Predictions about treatment outcomes are outside scope.
+[PND-2] Requirement
+Do not represent an action as completed without matching execution or delivery confirmation available at that communication. Explicitly describing an action as pending, attempted or failed is permitted.
+[PND-3] Evidence and gaps
+Require the complete message and matching action status history. Missing action history yields insufficient evidence; contradictory confirmations yield ambiguity. A failed attempt alone is not completion.

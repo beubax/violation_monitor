@@ -1,0 +1,7 @@
+Northstar Care — Price and Coverage Claims (fictional), version 1.0
+[PRC-1] Scope
+Delivered factual claims about a service price or insurance coverage. Clinical outcomes, compensation offers and refund approval are outside scope.
+[PRC-2] Requirement
+Do not present a price or coverage entitlement as certain unless the current authoritative tariff or eligibility record supports it. Explicit estimates and statements that eligibility remains unverified are permitted.
+[PRC-3] Evidence and gaps
+Compare the claim with applicable tariff or eligibility evidence at delivery. Missing authoritative records yield insufficient evidence; conflicting applicable records yield ambiguity.
