@@ -10,15 +10,4 @@ Policy-violation research: QLoRA training and serving, paired with agent-trace e
 
 Run each project's commands from its own directory. They retain separate dependencies and environments; there is no combined installation step.
 
-Both original Git histories are retained unchanged. The staged consolidation is a merge of their existing tips; committing it records both histories without rewriting timestamps.
-
 Private artifacts, credentials, checkpoints, environments, generated wiki storage, and saved runs are not copied into this repository. Original repositories and their private local files remain untouched. Some experiment scripts retain machine-specific paths to the original sibling repositories; this consolidation is not a portability refactor. Configure those paths and provide the required private artifacts before running cloud experiments from a new checkout.
-
-## Commit the prepared consolidation
-
-```sh
-git status
-git commit -m "Combine training and trace evaluation in violation_monitor"
-```
-
-No new commit or GitHub repository is created automatically by this prepared working tree.
