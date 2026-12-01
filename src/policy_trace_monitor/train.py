@@ -54,7 +54,17 @@ def safe_file(path: Path) -> None:
 
 def validate_config(config: dict, *, require_credentials: bool = True) -> None:
     validate_training_identity(config)
-    for key, value in {**SETTINGS, "split_targets": track_targets(config.get("track_id"))}.items():
+    batch = config.get("per_device_train_batch_size")
+    accumulation = config.get("gradient_accumulation_steps")
+    full_epoch = config.get("run_kind") == "main" and (batch, accumulation) == (8, 4)
+    if type(batch) is not int or type(accumulation) is not int or ((batch, accumulation) not in ((1, 16), (4, 4), (8, 2)) and not full_epoch):
+        raise ValueError("training_setting_mismatch:batch_configuration")
+    expected = {**SETTINGS, "split_targets": track_targets(config.get("track_id"))}
+    if full_epoch:
+        expected["eval_steps"] = 500
+    for key, value in expected.items():
+        if key in ("per_device_train_batch_size", "gradient_accumulation_steps"):
+            continue
         if config.get(key) != value:
             raise ValueError(f"training_setting_mismatch:{key}")
     kind = config.get("run_kind")
@@ -245,6 +255,28 @@ def cuda_preflight() -> None:
         raise ValueError("native_bf16_required_use_approved_L4_runtime")
 
 
+def probe_batch_fit(model, collator, rows: list[dict], batch_size: int) -> dict:
+    """One longest-input backward pass, with no optimizer update."""
+    import torch
+    longest = sorted(rows, key=lambda row: len(row["input_ids"]), reverse=True)[:batch_size]
+    device = next(model.parameters()).device
+    tensors = {key: value.to(device) for key, value in collator(longest).items()}
+    was_training = model.training
+    model.train()
+    model.zero_grad(set_to_none=True)
+    try:
+        with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            loss = model(**tensors).loss
+        if not torch.isfinite(loss).item():
+            raise ValueError("batch_fit_probe_nonfinite_loss")
+        loss.backward()
+        return {"batch_size": len(longest), "input_lengths": [len(row["input_ids"]) for row in longest],
+                "finite_loss": True, "optimizer_updates": 0}
+    finally:
+        model.zero_grad(set_to_none=True)
+        model.train(was_training)
+
+
 def load_training_model(config: dict):
     import torch
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
@@ -271,6 +303,10 @@ def sft_arguments(config: dict, output_dir: Path) -> dict:
     return dict(output_dir=str(output_dir), **{key: config[key] for key in argument_keys}, max_length=None,
                 save_total_limit=None, save_strategy="steps", logging_strategy="steps", per_device_eval_batch_size=1,
                 optim="adamw_torch", disable_tqdm=True)
+
+
+def first_checkpoint_due(config: dict, step: int) -> bool:
+    return config["run_kind"] == "main" and step == 10
 
 
 def run_training(config: dict, data_dir: Path, output_dir: Path, resume_from: Path | None = None,
@@ -308,6 +344,7 @@ def run_training(config: dict, data_dir: Path, output_dir: Path, resume_from: Pa
         encoded[split], coverage[split] = encode_training_rows(tokenizer, rows[split], config["max_length"])
         if not encoded[split]:
             raise ValueError("no_eligible_training_or_validation_rows")
+    fit_rows = encoded["train"] if config["run_kind"] == "smoke" and config["per_device_train_batch_size"] == 8 else None
     encoded["train"] = encoded["train"][:config["max_train_examples"]]
     coverage["train"]["selected"] = len(encoded["train"])
     atomic_json(output_dir / "coverage.json", coverage)
@@ -319,8 +356,16 @@ def run_training(config: dict, data_dir: Path, output_dir: Path, resume_from: Pa
     recorder.save_manifest()
 
     class DurableCallback(TrainerCallback):
+        def on_step_end(self, args, state, control, **kwargs):
+            if first_checkpoint_due(config, state.global_step):
+                control.should_save = True
+
         def on_log(self, args, state, control, logs=None, **kwargs):
-            recorder.log(logs or {}, state.global_step)
+            live = {**(logs or {}), "gpu_peak_allocated_bytes": torch.cuda.max_memory_allocated(),
+                    "gpu_peak_reserved_bytes": torch.cuda.max_memory_reserved()}
+            if state.global_step > resumed_step:
+                live["segment_optimizer_steps_per_second"] = (state.global_step - resumed_step) / (time.monotonic() - started)
+            recorder.log(live, state.global_step)
 
         def on_save(self, args, state, control, **kwargs):
             directory = output_dir / f"checkpoint-{state.global_step}"
@@ -364,6 +409,13 @@ def run_training(config: dict, data_dir: Path, output_dir: Path, resume_from: Pa
         recorder.log(segment_metrics, step)
         manifest["system_telemetry"] = {"gpu_utilization": "unavailable_capture_disabled", "segment_elapsed_seconds": elapsed}
         result["metrics"] = metric_payload({**segment_metrics, **eval_metrics}, step)
+        if fit_rows is not None:
+            torch.cuda.reset_peak_memory_stats()
+            result["batch_fit_probe"] = probe_batch_fit(model, trainer.data_collator, fit_rows, 8)
+            torch.cuda.synchronize()
+            result["batch_fit_probe"].update(gpu_peak_allocated_bytes=torch.cuda.max_memory_allocated(),
+                                             gpu_peak_reserved_bytes=torch.cuda.max_memory_reserved())
+            atomic_json(output_dir / "batch_fit_probe.json", result["batch_fit_probe"])
         result["latest_checkpoint"] = manifest.get("latest_checkpoint")
         manifest.update(status=result["status"], result=result)
         atomic_json(output_dir / "metrics.json", result)

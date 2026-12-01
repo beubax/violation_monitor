@@ -11,6 +11,26 @@ from test_job_bundle import launcher, ROOT
 from test_train import checkpoint, config, prepared
 
 
+def test_provider_mount_symlink_is_resolved_but_nested_symlinks_rejected(tmp_path):
+    module = launcher()
+    volume = tmp_path / "provider-volume"
+    volume.mkdir()
+    mount = tmp_path / "data"
+    mount.symlink_to(volume, target_is_directory=True)
+    folder = volume / "approved"
+    folder.mkdir()
+    actual = module.mounted_path(mount, "approved")
+    assert actual == folder
+    (folder / "manifest.json").write_text("{}")
+    module.safe_file(actual / "manifest.json")
+    control = module.mounted_path(mount, "control") / "smoke-001.json"
+    module.safe_output(control)
+    assert control == volume / "control/smoke-001.json"
+    (volume / "redirect").symlink_to(folder, target_is_directory=True)
+    with pytest.raises(ValueError, match="unsafe_output_path"):
+        module.mounted_path(mount, "redirect")
+
+
 def test_evaluation_upload_scope_ignores_other_splits_and_gold(tmp_path):
     from test_evaluate import config as eval_config
     value = eval_config()
@@ -108,6 +128,57 @@ def test_default_config_fails_closed_without_importing_modal():
     module = launcher()
     with pytest.raises(ValueError, match="approval"):
         module.validate_launch(json.loads((ROOT / "configs/modal.json").read_text()))
+
+
+def test_full_epoch_timeout_requires_single_start_and_budget():
+    settings = {**approved(), "full_epoch_approved": True, "timeout": 28800, "max_starts": 1,
+                "remaining_envelope_usd": 9, "other_cost_allowance_usd": 2}
+    assert launcher().validate_launch(settings)["potential_charge_usd"] < 9
+    for change in ({"full_epoch_approved": False}, {"max_starts": 2}, {"timeout": 28801},
+                   {"remaining_envelope_usd": 7}, {"other_cost_allowance_usd": 1}):
+        with pytest.raises(ValueError):
+            launcher().validate_launch({**settings, **change})
+
+
+def test_one_hour_evaluation_requires_single_start_and_budget():
+    settings = {**approved(), "evaluation_approved": True, "timeout": 3600, "max_starts": 1,
+                "remaining_envelope_usd": 3, "other_cost_allowance_usd": .5}
+    assert launcher().validate_launch(settings)["potential_charge_usd"] == 1.4333
+    for change in ({"evaluation_approved": False}, {"max_starts": 2}, {"timeout": 3601},
+                   {"remaining_envelope_usd": 1}, {"other_cost_allowance_usd": .1},
+                   {"full_epoch_approved": True}):
+        with pytest.raises(ValueError):
+            launcher().validate_launch({**settings, **change})
+
+
+def test_evaluation_approval_cannot_extend_training(tmp_path, capsys):
+    value = config()
+    data = tmp_path / "data"
+    prepared(data, value)
+    launch = {**approved(), "evaluation_approved": True, "timeout": 3600, "max_starts": 1,
+              "remaining_envelope_usd": 3, "other_cost_allowance_usd": .5}
+    launch_file, config_file = tmp_path / "launch.json", tmp_path / "train.json"
+    launch_file.write_text(json.dumps(launch))
+    config_file.write_text(json.dumps(value))
+    assert launcher().main(["preflight", "--launch-config", str(launch_file), "--config-path", str(config_file),
+                            "--data-dir", str(data), "--data-subdir", "train-validation",
+                            "--run-id", "not-evaluation", "--launch-approved"]) == 1
+    assert "evaluation_approval_requires_evaluation_mode" in capsys.readouterr().out
+
+
+def test_full_epoch_approval_cannot_extend_a_smoke(tmp_path, capsys):
+    value = config(True)
+    data = tmp_path / "data"
+    prepared(data, value)
+    launch = {**approved(), "full_epoch_approved": True, "timeout": 28800, "max_starts": 1,
+              "remaining_envelope_usd": 9}
+    launch_path, config_path = tmp_path / "launch.json", tmp_path / "smoke.json"
+    launch_path.write_text(json.dumps(launch))
+    config_path.write_text(json.dumps(value))
+    assert launcher().main(["preflight", "--launch-config", str(launch_path), "--config-path", str(config_path),
+                            "--data-dir", str(data), "--data-subdir", "train", "--run-id", "fixture",
+                            "--launch-approved"]) == 1
+    assert "full_epoch_requires_main_training" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("key,value", [("account", None), ("data_volume", None), ("timeout", 1801),
@@ -296,14 +367,15 @@ def test_remote_runtime_preflight_refuses_cpu_before_assets(tmp_path):
         launcher().remote_runtime_preflight()
 
 
-def test_result_recognizes_pinned_sdk_pending_exception(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("builtin_timeout", [False, True])
+def test_result_recognizes_pinned_sdk_pending_exception(tmp_path, monkeypatch, capsys, builtin_timeout):
     modal = pytest.importorskip("modal")
     receipt = tmp_path / "receipt.json"
     receipt.write_text(json.dumps({"app_id": "ap-fixture", "call_id": "fc-fixture", "profile": "fixture", "environment": "fixture"}))
     class Pending:
         def get(self, timeout):
             assert timeout == 0
-            raise modal.exception.TimeoutError()
+            raise TimeoutError() if builtin_timeout else modal.exception.TimeoutError()
     monkeypatch.setattr(modal.FunctionCall, "from_id", lambda identity: Pending())
     assert launcher().main(["result", "--receipt", str(receipt)]) == 0
     assert 'status: "pending"' in capsys.readouterr().out

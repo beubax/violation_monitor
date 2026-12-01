@@ -36,6 +36,13 @@ def safe_output(path: Path) -> None:
         raise ValueError("unsafe_output_path")
 
 
+def mounted_path(mount: Path, subdir: str) -> Path:
+    # Modal's trusted mount is a symlink; never resolve caller-controlled descendants.
+    path = mount.resolve(strict=True) / safe_subdir(subdir)
+    safe_output(path)
+    return path
+
+
 def validate_launch(config: dict) -> dict:
     """Operator attestations are local checks, never claims of account verification."""
     if not isinstance(config, dict) or any(config.get(key) is not True for key in APPROVALS):
@@ -44,7 +51,12 @@ def validate_launch(config: dict) -> dict:
     if any(config.get(key) != value or (isinstance(value, int) and type(config.get(key)) is not int)
            for key, value in fixed.items()):
         raise ValueError("pinned_runtime_required")
-    for key, maximum in (("timeout", 1800), ("startup_timeout", 600), ("max_starts", 3)):
+    full_epoch = config.get("full_epoch_approved") is True
+    evaluation = config.get("evaluation_approved") is True
+    if full_epoch and evaluation:
+        raise ValueError("conflicting_extended_runtime_approvals")
+    timeout_limit = 28800 if full_epoch else (3600 if evaluation else 1800)
+    for key, maximum in (("timeout", timeout_limit), ("startup_timeout", 600), ("max_starts", 1 if full_epoch or evaluation else 3)):
         if type(config.get(key)) is not int or not 1 <= config[key] <= maximum:
             raise ValueError("bounded_timeout_start_budget_required")
     for key in ("account", "profile", "environment", "data_volume", "checkpoint_volume"):
@@ -65,6 +77,10 @@ def validate_launch(config: dict) -> dict:
             raise ValueError("resolved_rates_envelope_required")
     if config["gpu_rate_usd_per_hour"] <= 0 or config["other_cost_allowance_usd"] <= 0:
         raise ValueError("startup_cpu_memory_other_cost_allowance_required")
+    if full_epoch and (config["other_cost_allowance_usd"] < 2 or config["remaining_envelope_usd"] > 10):
+        raise ValueError("full_epoch_cost_allowance_required")
+    if evaluation and (config["other_cost_allowance_usd"] < .5 or config["remaining_envelope_usd"] > 10):
+        raise ValueError("evaluation_cost_allowance_required")
     try:
         checked = date.fromisoformat(config["rates_checked_at"])
     except (KeyError, ValueError, TypeError):
@@ -265,9 +281,9 @@ def remote_job(mode: str, config: dict, launch: dict, data_subdir: str, run_id: 
     """Called in a GPU container only; Volume reload precedes all restart reads."""
     try:
         checkpoint_volume.reload()
-        data_dir = Path("/data") / safe_subdir(data_subdir)
-        output_dir = Path("/checkpoints/runs") / safe_subdir(run_id)
-        control = Path("/checkpoints/control") / f"{run_id}.json"
+        data_dir = mounted_path(Path("/data"), data_subdir)
+        output_dir = mounted_path(Path("/checkpoints"), f"runs/{safe_subdir(run_id)}")
+        control = mounted_path(Path("/checkpoints"), "control") / f"{safe_subdir(run_id)}.json"
         if mode == "train":
             attempt = prepare_training_attempt(config, data_dir, output_dir, control, launch["max_starts"], checkpoint_volume.commit)
             if "result" in attempt:
@@ -275,8 +291,8 @@ def remote_job(mode: str, config: dict, launch: dict, data_subdir: str, run_id: 
         elif mode == "evaluate":
             if stop_after_checkpoint is not None:
                 raise ValueError("evaluation_cannot_stop_training_checkpoint")
-            adapter = checkpoint_path(Path("/checkpoints"), adapter)
-            calibration = checkpoint_path(Path("/checkpoints"), calibration)
+            adapter = checkpoint_path(Path("/checkpoints").resolve(strict=True), adapter)
+            calibration = checkpoint_path(Path("/checkpoints").resolve(strict=True), calibration)
             attempt = prepare_evaluation_attempt(config, data_dir, split, output_dir, control, launch["max_starts"],
                                                  checkpoint_volume.commit, adapter, calibration)
             if "result" in attempt:
@@ -287,7 +303,7 @@ def remote_job(mode: str, config: dict, launch: dict, data_subdir: str, run_id: 
         runtime = remote_runtime_preflight()
         atomic_json(control.parent / f"{run_id}-runtime-{attempt['starts']}.json", runtime)
         checkpoint_volume.commit()
-        download_public_model(config, Path("/checkpoints/hf-cache"), checkpoint_volume.commit)
+        download_public_model(config, mounted_path(Path("/checkpoints"), "hf-cache"), checkpoint_volume.commit)
         if mode == "train":
             result = run_training(config, data_dir, output_dir, attempt["resume_from"], persist=checkpoint_volume.commit,
                                   stop_after_checkpoint=stop_after_checkpoint)
@@ -323,7 +339,10 @@ def create_app(launch: dict, bundle: Path):
                if launch["wandb_secret"] else [])
     app = modal.App("trace-examiner")
 
-    @app.function(image=image, gpu=launch["gpu"], cpu=launch["cpu"], memory=launch["memory_mb"],
+    bounded_resources = launch.get("full_epoch_approved") is True or launch.get("evaluation_approved") is True
+    cpu = (launch["cpu"], launch["cpu"]) if bounded_resources else launch["cpu"]
+    memory = (launch["memory_mb"], launch["memory_mb"]) if bounded_resources else launch["memory_mb"]
+    @app.function(image=image, gpu=launch["gpu"], cpu=cpu, memory=memory,
                   timeout=launch["timeout"], startup_timeout=launch["startup_timeout"], retries=0,
                   volumes=volumes, secrets=secrets, max_containers=1, serialized=True, include_source=False)
     def job(mode, config, launch, data_subdir, run_id, stop_after_checkpoint=None, split=None, adapter=None, calibration=None):
@@ -385,7 +404,7 @@ def main(argv=None) -> int:
             _set_profile(receipt["profile"])
             try:
                 result = modal.FunctionCall.from_id(receipt["call_id"]).get(timeout=0)
-            except modal.exception.TimeoutError:
+            except (modal.exception.TimeoutError, TimeoutError):
                 emit({"status": "pending", "app_id": receipt["app_id"], "call_id": receipt["call_id"]})
                 return 0
             emit({key: result[key] for key in ("status", "run_id", "global_step") if key in result})
@@ -400,6 +419,10 @@ def main(argv=None) -> int:
         safe_file(args.config_path)
         config = copy.deepcopy(read_json(args.config_path))
         config["tracking"]["run_id"] = args.run_id
+        if launch.get("full_epoch_approved") is True and (args.mode != "train" or config.get("run_kind") != "main"):
+            raise ValueError("full_epoch_requires_main_training")
+        if launch.get("evaluation_approved") is True and args.mode != "evaluate":
+            raise ValueError("evaluation_approval_requires_evaluation_mode")
         adapter = calibration = None
         if args.mode == "evaluate":
             if not args.evaluation_input_approved:

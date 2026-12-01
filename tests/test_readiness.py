@@ -192,6 +192,28 @@ def test_actual_cached_tokenizer_completes_readiness_and_identity_copies(tmp_pat
             assert sum(len(rows[split]) for split in rows) == manifest["counts"]["train"] + manifest["counts"]["validation"]
 
 
+def test_actual_tokenizer_allows_training_without_human_or_variant_evidence(tmp_path):
+    if os.environ.get("TRACE_EXAMINER_TOKENIZER_TESTS") != "1":
+        pytest.skip("requires actual cached pinned tokenizer; no replacement")
+    config_path, config = prepared_fixture(tmp_path, tokenizer=True)
+    config.pop("human_audit_json")
+    config.pop("variant_mapping_json")
+    config["identity_config_paths"] = [str(Path(__file__).parents[1] / "configs/smoke.json")]
+    config_path.write_text(json.dumps(config))
+    out = tmp_path / "out"
+    assert prepare(config_path, out)["training_ready"] is True
+    manifest = json.loads((out / "split_manifest.json").read_text())
+    assert manifest["pending_gates"] == []
+    assert manifest["grouping"] == "exact_action_summary_only"
+    assert manifest["review_evidence_sha256"] == {}
+    assert manifest["group_counts"] == {"train": 70, "validation": 15, "test": 15}
+    from policy_trace_monitor.train import validate_training_inputs
+    resolved = json.loads((out / "configs/smoke.json").read_text())
+    rows, _ = validate_training_inputs(resolved, out)
+    assert len(rows["train"]) == 140
+    assert len(rows["validation"]) == 30
+
+
 def test_actual_tokenizer_audits_overlength_without_truncation():
     if os.environ.get("TRACE_EXAMINER_TOKENIZER_TESTS") != "1":
         pytest.skip("requires actual cached pinned tokenizer; no replacement")

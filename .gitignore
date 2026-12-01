@@ -14,3 +14,4 @@ artifacts/
 data/
 checkpoints/
 wandb/
+.DS_Store

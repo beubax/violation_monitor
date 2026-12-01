@@ -1,5 +1,13 @@
 # Modal jobs: local implementation, remote verification pending
 
+## First real launch attempts — 2026-10-10
+
+Subsequent user-authorized attempt `ap-rhII3LsFSEiuCteSSGJGhu` / `fc-01M4JAJXAGSPCN1FFHVFJA8AYH` successfully reached optimizer step 10, stopped at the planned smoke boundary and persisted an integrity-marked checkpoint. Runtime confirmed NVIDIA L4, native BF16, Python 3.12.1/CUDA 12.8 and pinned packages. The result checker reported pending correctly while training ran. The app was stopped only after its completed `stopped` result. Exact metrics and remaining resume/evaluation gaps are in [the experiment report](experiments.md#verified-real-smoke--2026-10-10). No synthetic scenarios were created.
+
+Acquired/prepared pinned PolicyGuardBench and uploaded only manifest/train/validation to `trace-examiner-data` in workspace `tejas-ravishankar`, environment `main`. Three L4 function submissions built the locked Linux/CUDA image successfully. First failed before model loading because Modal's `/data` Volume mount is a provider symlink. A CPU-only metadata probe confirmed that mount layout. Resolve trusted mount roots while rejecting descendant symlinks. Second exposed directory-only validation applied to the `.json` control-ledger filename; corrected construction keeps the filename separate. Third was stopped during diagnosis before training was verified: a pending built-in `TimeoutError` was incorrectly surfaced as `launcher_failed`. The result checker now recognizes both timeout classes. No training loss, model fit or checkpoint completion is established. No fourth attempt was submitted.
+
+All four Apps (three GPU submissions and one CPU probe) are verified stopped. Actual metered usage last observed afterward was $0.05203194; billing can lag. Private launch settings reserve prior attempts' full conservative estimates, leaving $5.32 of the original $10 envelope before the third submission. This is reservation accounting, not a claim of actual spend or a provider-enforced cap. Private receipts retain all App/call IDs. Synthetic scenarios remain deferred until training completes. Latest local verification: 287 tests passed, three actual GPU tests skipped; diff whitespace check passed.
+
 Checked locally on 2026-10-10 with Modal SDK/CLI **1.6.1** and uv **0.8.14**. No image was built, resources looked up, files uploaded, model weights downloaded, online W&B connected, or cloud/GPU job submitted. Local constructors and CLI help establish supported interfaces, not CUDA or cross-container durability.
 
 ## Execution boundary and prerequisites
@@ -100,6 +108,8 @@ uv run --extra cloud modal app stop APP_ID --yes --profile APPROVED_PROFILE --en
 Still pending: build this exact image; confirm selected interpreter/Linux wheel imports/native BF16; run the real pinned model with finite forward/backward losses; measure L4 peak memory/throughput/cost; commit step-10 checkpoint including optimizer/scheduler/RNG; verify a **fresh** container reload and actual continuation to step 20 with the same ledger; verify private metrics/offline records and final adapter reload. Stop before pilot if any gate fails. Do not call a local constructor/fixture result a GPU, model, or durability result.
 
 ## Separately approved evaluation
+
+For the approved 2026-10-10 baseline/final-adapter validation comparison, a private launch config may set `evaluation_approved: true`: execution timeout at most 3600 seconds, one start, zero retries, at least $0.50 separate non-GPU allowance, and remaining envelope no greater than $10. This approval is rejected in training mode and cannot coexist with full-epoch approval. CPU and RAM request/limits are both bounded to the configured values. Default evaluation launches remain capped at 1800 seconds. The two jobs run sequentially; neither opens the frozen test set. The private budget ledger reserves both jobs before submission.
 
 Evaluation uses the ordinary real backend, `run_evaluation(config, data_dir, split, output_dir, adapter=None, calibration=None, *, persist=volume.commit)`. Use a separately approved private data Volume/subdirectory holding only the requested split and manifest. `upload --mode evaluate` sends exactly `validation.jsonl` or `test.jsonl` plus `split_manifest.json`, never train, other split, quarantine or custom gold. Data approval, `--evaluation-input-approved` and the independent `--data-upload-approved` are mandatory. A launch never uploads inputs.
 

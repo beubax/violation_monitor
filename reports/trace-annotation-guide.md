@@ -1,5 +1,7 @@
 # Independent full-trace annotation guide
 
+Current scope (2026-10-10): after training, create approximately 200 synthetic evaluation-only scenarios and freeze their references before comparing baseline Qwen with its QLoRA adapter. No human audit is required. The historical human-review instructions below describe optional evidence only; synthetic references retain `review.status: "provisional"` and accurate constructed provenance, even when frozen. Freezing is partition/content immutability, not a human-review claim. Use separate development cases instead of the former 40/160 split. The structured transfer runner remains future work, as specified in SPEC.md.
+
 This collection evaluates an explicit policy against recorded support-workflow evidence. It is separate from PolicyGuardBench preparation, training and published-split comparison. Locally authored cases are constructed scenarios, not captured agent runs or production telemetry. Agent-assisted labels remain provisional until an independent human approves them.
 
 ## Current collection and completion gate

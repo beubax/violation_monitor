@@ -1,5 +1,15 @@
 # PolicyGuardBench metadata audit
 
+## Actual acquisition and preparation — 2026-10-10
+
+At the user's explicit request, acquired immutable revision `c7672703c1f27268300615afc0f78a845f5a342e` using unauthenticated public Hugging Face downloads. Private originals and the Apache-2.0 publisher card are retained under ignored `artifacts/raw/`, with SHA-256 and source counts in `acquisition.json`. This private experiment relies on the publisher's declared license and user authorization, not an independently established rights chain; no dataset redistribution is authorized or claimed.
+
+Actual original counts: 47,997 train and 12,000 test rows. Automated preparation retained 47,293 canonical pairs, excluded 780 conflicting-label source rows and consolidated 11,924 duplicate source rows. Published-track execution partitions contain 30,877 train, 5,526 validation and 10,890 test pairs. The original published memberships remain separately exported; the hygiene-filtered test is not byte-identical to the source test.
+
+All 47,293 canonical pairs fit both full label completions within 2,048 tokens using the actual pinned Qwen tokenizer, without truncation. Train/validation have no shared pairs or exact-summary groups. No exact pair crosses into test; 503 train/test and 89 validation/test exact-summary groups overlap. Report these limitations with any future score. No human audit was required or performed. `artifacts/prepared/pgb-published-v1/split_manifest.json` is training-ready and hashes all partitions and source identity.
+
+The remaining metadata-only and unresolved-gate text below is historical context; actual counts and automated readiness above supersede it. The structured synthetic evaluation remains deferred until after training.
+
 Inspected 2026-10-10. This is a public metadata/schema inspection, not a completed training-data audit. No bulk training-data download, remote upload, model inference, or paid job was performed. Constructed test fixtures are parser checks only.
 
 ## Verified source and schema
@@ -37,4 +47,4 @@ Published train/test memberships remain separate under `published/`, including n
 - Measure real serialized input/completion lengths with the actual pinned Qwen tokenizer. **Token distributions/context coverage: unavailable.** No character-count substitute or guessed lengths.
 - Establish underlying trajectory/variant provenance and policy-family feasibility before unseen-run or held-out-family claims.
 
-Without supplied review evidence and an actual tokenizer audit, generated manifests have `training_ready: false` and list the outstanding gates. Preparation now validates explicit human and variant-mapping JSON, hashes that evidence and regenerates reviewed group partitions into a new output directory; see the [evidence contract](experiments.md#preparation-evidence-contract). The strict review minimum is 200 distinct valid pairs covering every observed domain/label stratum. The code validates an attestation's consistency, not its human authenticity. Constructed CLI checks remain artifact/contract verification only; real reviewed pairs are still 0 and actual source token coverage remains unavailable.
+Scope revision (2026-10-10): human audits and complete variant mappings are not required for the QLoRA SFT experiment. The historical review recommendations above are not execution gates. Preparation uses the published test and a validation holdout from the published training pool; actual tokenizer coverage and automated format/label/duplicate/split checks remain required. Optional legacy evidence remains validated if supplied. Underlying-variant independence is an acknowledged limitation, not a blocker or a fabricated guarantee. Real source token coverage remains unmeasured.

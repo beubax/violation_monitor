@@ -40,7 +40,7 @@
   "gpu": "L4",
   "gpu_count": 1,
   "max_concurrent_jobs": 1,
-  "compute_envelope_usd": 20,
+  "compute_envelope_usd": 10,
   "launch_approved": false,
   "run_kind": "main",
   "max_train_examples": null,

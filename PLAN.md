@@ -16,7 +16,7 @@
 - Provider: Modal, initially `gpu="L4"`, one GPU and one paid job at a time.
 - SFT target: `violation` or `no_violation`, with completion-only loss and proper termination tokens.
 - QLoRA: NF4, double quantization, BF16, rank 16, alpha 32, dropout 0.05, supported linear layers.
-- Learning rate `1e-4`; microbatch 1; accumulation 16; one epoch; gradient checkpointing; cache and packing disabled initially.
+- Learning rate `1e-4`; effective batch 16; measured smokes 1 / 16, 4 / 4 and 8 / 2 at unchanged rank 16; retain 4 / 4 as the best measured throughput candidate; one epoch; gradient checkpointing; cache and packing disabled initially. Preserve original configs for their checkpoint resumes; compare tuning throughput/memory before changing pilot/main defaults. The 8 / 2 smoke passed an additional longest-input backward check without an optimizer update after timed training; its fit/memory are logged separately.
 - Initial context candidate 2,048 tokens; never silently truncate; record excluded rows and coverage.
 - Seed 42; trajectory-grouped 70/15/15 split targets; test set frozen before comparison.
 - Smoke: at most 256 training examples and 20 optimizer steps. Pilot: up to 5,000 eligible training examples, one epoch.
@@ -25,7 +25,7 @@
 - Do not log secrets or raw traces. Do not publish restricted datasets or private gold annotations.
 - W&B uses an approved private project, allowlisted aggregate metrics/configuration, and `WANDB_API_KEY` through Modal Secrets. Use a narrow callback with Trainer `report_to=[]`; local metrics and tracking records persist independently. Explicitly offline mode is allowed, not a silent fallback; offline resume uses durable segments, not SDK-native resumed runs.
 - Modal initial per-attempt timeout: 1,800 seconds. Disable error retries initially; cap starts including preemption restarts at 3 and budget for all attempts. Persist start count before expensive loading. Only a verified checkpoint permits continuation of an advanced run.
-- Log training metrics every 10 optimizer steps and validation loss every 100 steps plus completion; smoke validates at completion. Detection metrics come from separate batch evaluation, not automatic SFT loss logging. Frozen-test metrics never enter training runs.
+- Log training metrics every 10 optimizer steps. Approved full epoch: 8 × 4, rank 16, effective batch 32; full validation loss every 500 updates plus completion, checkpoint at 10 without stopping then normal 100-step saves. Legacy pilot/main configs retain 100-step validation; smoke validates at completion. Detection metrics come from separate batch evaluation, not automatic SFT loss logging. Frozen-test metrics never enter training runs.
 - No product code, dependencies, infrastructure, or jobs are created by writing this plan.
 - All inference and experimental metrics use actual models and outputs. Constructed parser/validator fixtures are checks, not experimental observations; never substitute them for CUDA, inference or deployment verification.
 
@@ -96,7 +96,7 @@ The synthetic `records` fixture must include multiple policy pairs per trajector
 
 - [ ] Run `uv run pytest tests/test_data.py tests/test_splits.py -q`; confirm the tests fail before implementation.
 - [ ] Implement parsing from inspected source rows, hashing stable canonical pairs/trajectories, quarantine reasons, deduplication, and deterministic group splitting. Preserve semantic action text; do not remove tool arguments or numbers while canonicalizing.
-- [ ] Resolve dataset terms, source revision and exact counts; write `reports/data-audit.md`. Review approximately 200 stratified pairs, record token lengths, and establish policy-family grouping feasibility. A documented unresolved usage restriction blocks remote uploads/training.
+- [ ] Resolve dataset terms, source revision and exact counts; write `reports/data-audit.md`. Run automated parsing, labels, duplicate and actual-tokenizer coverage checks. Use published test and hold out validation from published train. No human audit or variant mapping is required. Unresolved usage permission still blocks remote uploads/training.
 - [ ] Run the tests and preparation CLI against synthetic fixtures. Check output manifests include counts, revisions, seed, hashes, exclusions and overlap results. Verify both labels occur in validation/test, or stop and document why the split is unsuitable.
 - [ ] If the project is placed in Git at implementation time, commit only source/config/tests/reports. Do not initialize a repository outside this folder or commit datasets by accident.
 
@@ -218,12 +218,12 @@ The synthetic `case` fixture must have valid requirement/event IDs and a distinc
 
 - [ ] Run `uv run pytest tests/test_trace_eval.py -q`; confirm failure.
 - [ ] Implement schema checks and deterministic serialization retaining tool arguments/results and event IDs. Extend the annotation guide to store per-requirement verdicts alongside trace-level gold; overall violation means at least one established violation, while uncertainty remains recorded for other requirements.
-- [ ] Construct a small initial batch of 20 support-workflow cases with compliant/violating/missing-evidence examples. Mark constructed variants accurately. Have an independent human reviewer validate gold and acceptable evidence alternatives; no human review means provisional labels, not a gold benchmark.
-- [ ] Expand toward 200 reviewed cases and family-grouped dev/test targets of 40/160. Freeze the final partition before testing the selected model; controlled agent execution, annotation assistance, or other paid generation requires separate launch/cost approval.
+- [ ] Keep the initial 20 constructed support-workflow cases for development. Mark constructed variants accurately. Synthetic reference labels remain provisional in provenance; human review is neither required nor claimed.
+- [ ] After training, create approximately 200 synthetic evaluation-only cases and reference findings, with no human-audit requirement. Freeze all cases/answers before comparative inference; keep separate development cases. Implement the structured transfer runner specified in SPEC.md and compare identical prompts/decoding/context for baseline and selected adapter. Paid generation/inference remains within separately approved cost controls.
 - [ ] Run validator tests and report binary projection coverage. Treat optional structured-output evaluation as a separate experiment; do not claim the binary model was trained for evidence IDs or abstention.
 - [ ] Commit validator and annotation guide only; keep reviewed case content private until terms/privacy permit sharing.
 
-**Gate:** The independent set is valid and reviewed. Pending human review does not block reporting PolicyGuardBench results, but blocks claiming completion of the independent gold evaluation.
+**Gate:** The synthetic set is schema-valid and frozen, and actual comparative inference/scoring has completed. Report synthetic reference assumptions; no human review is required or claimed.
 
 ## Task 7 Pilot, main experiment and final report
 

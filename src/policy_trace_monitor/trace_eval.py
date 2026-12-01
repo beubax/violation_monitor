@@ -235,7 +235,7 @@ def prepare_cases(cases_path: Path, output_dir: Path) -> dict:
               "model_inputs.jsonl": write_jsonl(output_dir / "model_inputs.jsonl", inputs),
               "excluded.jsonl": write_jsonl(output_dir / "excluded.jsonl", excluded)}
     manifest = {"schema_version": 1, "workflow": "independent_full_trace_projection_only",
-                "status": "development_only_pending_human_review_and_partition_freeze",
+                "status": "development_only_pending_partition_freeze",
                 "input_sha256": hashlib.sha256(raw).hexdigest(), "output_sha256": hashes,
                 "case_sha256": {c["case_id"]: fingerprint(c) for c in cases}, "counts": counts,
                 "binary_coverage": len(records) / counts["requirements"],
@@ -247,8 +247,8 @@ def prepare_cases(cases_path: Path, output_dir: Path) -> dict:
                 "family_members": {family: [c["case_id"] for c in cases if c["scenario_family_id"] == family]
                                    for family in sorted({c["scenario_family_id"] for c in cases})},
                 "partition": {"development_only": len(cases), "locked_test": 0, "frozen": False},
-                "targets": {"reviewed_cases": 200, "development": 40, "locked_test": 160},
-                "pending_gates": ["independent_human_review", "family_grouped_partition_freeze", "separate_transfer_inference_workflow"]}
+                "targets": {"synthetic_evaluation_cases": 200},
+                "pending_gates": ["family_grouped_partition_freeze", "separate_transfer_inference_workflow"]}
     write_json(output_dir / "manifest.json", manifest)
     return {"status": manifest["status"], **counts, "binary_coverage": manifest["binary_coverage"]}
 

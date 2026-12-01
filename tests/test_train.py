@@ -104,6 +104,41 @@ def test_missing_pinned_revision_rejected():
         training().validate_config(value)
 
 
+@pytest.mark.parametrize("batch,accumulation", [(4, 4), (8, 2)])
+def test_approved_batch_reaches_trainer(tmp_path, batch, accumulation):
+    value = {**config(True), "per_device_train_batch_size": batch, "gradient_accumulation_steps": accumulation}
+    training().validate_config(value)
+    arguments = training().sft_arguments(value, tmp_path)
+    assert arguments["per_device_train_batch_size"] == batch
+    assert arguments["gradient_accumulation_steps"] == accumulation
+
+
+def test_longest_batch_probe_backpropagates_without_changing_weights():
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("trl")
+    from transformers import Qwen3Config, Qwen3ForCausalLM
+    from trl.trainer.sft_trainer import DataCollatorForLanguageModeling
+    model = Qwen3ForCausalLM(Qwen3Config(vocab_size=32, hidden_size=16, intermediate_size=32,
+                                      num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=1,
+                                      head_dim=8, pad_token_id=0))
+    rows = [{"input_ids": [1] * n + [2], "labels": [-100] * n + [2]} for n in (2, 5, 3)]
+    weights = {k: p.detach().clone() for k, p in model.named_parameters()}
+    backward_seen = []
+    next(model.parameters()).register_hook(lambda gradient: backward_seen.append(torch.isfinite(gradient).all().item()))
+    result = training().probe_batch_fit(model, DataCollatorForLanguageModeling(pad_token_id=0), rows, 2)
+    assert result["batch_size"] == 2 and result["input_lengths"] == [6, 4]
+    assert result["finite_loss"] is True
+    assert backward_seen == [True]
+    assert all(torch.equal(p, weights[k]) and p.grad is None for k, p in model.named_parameters())
+
+
+@pytest.mark.parametrize("batch,accumulation", [(4, 16), (4, 1), (2, 8), (True, 16), (4.0, 4), (4, True)])
+def test_unapproved_batch_configurations_rejected(batch, accumulation):
+    value = {**config(True), "per_device_train_batch_size": batch, "gradient_accumulation_steps": accumulation}
+    with pytest.raises(ValueError, match="training_setting_mismatch"):
+        training().validate_config(value)
+
+
 def test_smoke_caps_are_enforced():
     value = config(True)
     training().validate_config(value)
@@ -122,6 +157,20 @@ def test_main_accepts_uncapped_one_epoch_and_rejects_invalid_settings():
     for kind in ("smoke", "pilot"):
         with pytest.raises(ValueError):
             training().validate_config({**config(kind == "smoke"), "max_train_examples": None})
+
+
+def test_full_epoch_eight_by_four_uses_sparse_validation(tmp_path):
+    value = {**config(), "run_kind": "main", "max_train_examples": None,
+             "per_device_train_batch_size": 8, "gradient_accumulation_steps": 4, "eval_steps": 500}
+    training().validate_config(value)
+    assert training().sft_arguments(value, tmp_path)["eval_steps"] == 500
+    with pytest.raises(ValueError, match="training_setting_mismatch"):
+        training().validate_config({**value, "eval_steps": 100})
+
+
+@pytest.mark.parametrize("kind,step,expected", [("main", 10, True), ("main", 20, False), ("smoke", 10, False)])
+def test_initial_main_checkpoint_does_not_stop_epoch(kind, step, expected):
+    assert training().first_checkpoint_due({"run_kind": kind}, step) is expected
 
 
 def test_main_shipped_config_stays_unapproved():

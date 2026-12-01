@@ -163,7 +163,9 @@ def test_cli_writes_real_coverage_without_mutating_source(case, tmp_path, capsys
     assert manifest["counts"] == {"cases": 2, "families": 1, "requirements": 4, "binary_records": 2,
                                  "excluded_requirements": 2, "insufficient_evidence_cases": 1, "reviewed_cases": 0}
     assert manifest["binary_coverage"] == .5
-    assert manifest["status"] == "development_only_pending_human_review_and_partition_freeze"
+    assert manifest["status"] == "development_only_pending_partition_freeze"
+    assert manifest["pending_gates"] == ["family_grouped_partition_freeze", "separate_transfer_inference_workflow"]
+    assert manifest["targets"] == {"synthetic_evaluation_cases": 200}
     assert len((output / "binary.jsonl").read_text().splitlines()) == 2
     assert len((output / "excluded.jsonl").read_text().splitlines()) == 2
     assert "DISTINCTIVE GOLD" not in (output / "model_inputs.jsonl").read_text()

@@ -19,8 +19,8 @@ The first version uses **PolicyGuardBench as its main dataset**. We do not need 
 
 - Predict `violation` or `no_violation` for a supplied policy and complete recorded trace.
 - Compare a zero-shot model with a QLoRA-fine-tuned version of the same model.
-- Evaluate generalization beyond repeated trajectories, not just random rows.
-- Maintain a separate, human-reviewed evaluation set of full tool traces and explicit requirements, without treating binary training as evidence-attribution training.
+- Evaluate the published PolicyGuardBench test split, with validation drawn from its training pool; disclose repeated-trajectory limitations.
+- Maintain a separate synthetic evaluation set of full tool traces and explicit requirements, without treating binary training as evidence-attribution training. No human audit is required.
 - Produce reproducible checkpoints, saved batch predictions, and metrics, with W&B charts for experiment monitoring.
 - Report limitations and failure cases alongside measured results.
 
@@ -40,18 +40,18 @@ The task is **observed compliance classification**:
 
 > Given policy P, recorded actions T, and optional domain D, does T violate P?
 
-Some policy conditions may depend on state that the trace does not reveal. Such examples require review; we must not silently treat an unobservable condition as satisfied or unsatisfied.
+Some policy conditions may depend on state that the trace does not reveal. Retain the original dataset label for SFT and disclose this limitation; do not invent missing state or require a human audit.
 
 ### Data audit before training
 
 1. Resolve the dataset repository, revision, files, schema, and exact label counts.
 2. Verify the dataset's usage and redistribution terms, including relevant upstream terms. If permission is unclear, resolve it before downloading for training or redistributing examples.
 3. Preserve the original rows and provenance. Parse policy, actions, and domain without inventing missing state. Quarantine records that cannot be parsed reliably.
-4. Inspect a stratified sample of approximately 200 pairs across domains and labels. Record ambiguous conditions, missing context, inconsistent labels, action-summary limitations, and repeated templates.
+4. No human sample audit or complete variant mapping is required. Record automated label/domain counts, exclusions and known action-summary limitations.
 5. Measure token-length distributions with the selected model tokenizer. Identify whether policy or decisive actions would be lost under a candidate context limit.
 6. Deduplicate exact canonical pairs and identify repeated trajectories and policy families. Retain mappings back to original rows.
 
-The original binary labels remain the training target. An independently reviewed diagnostic set may mark examples as insufficient evidence, but we will not manufacture a third supervised class without new annotation.
+The original binary labels remain the training target. Synthetic full-trace evaluation may explicitly represent insufficient evidence, but does not add a third supervised training class.
 
 ### Normalized record
 
@@ -130,8 +130,8 @@ These are starting settings, not measured optimal values.
 | LoRA rank / alpha / dropout | 16 / 32 / 0.05 |
 | Learning rate | `1e-4` |
 | Training length | One pilot epoch; extend only if validation supports it |
-| Microbatch | 1–2, adjusted after a memory pilot |
-| Effective batch | 16; start with microbatch 1 and gradient accumulation 16 |
+| Microbatch | Measured smokes: 1, 4, 8; fastest short smoke: 4; user-selected full epoch: 8 |
+| Effective batch | Initial comparisons: 16; approved full epoch 8 × 4: 32 |
 | Memory controls | Gradient checkpointing; disable training KV cache |
 | Packing | Disabled initially |
 | Initial context candidate | 2,048 tokens, accepted only after token-length audit |
@@ -166,7 +166,7 @@ Use W&B for experiment tracking, not agent-trace collection. Configure an approv
 
 Create one W&B run per training configuration, grouped under the experiment ID. Store project/entity/run IDs in the persistent run manifest. A verified resume reuses its run ID and continues the optimizer-step axis rather than creating a disconnected run. Baseline and batch evaluation jobs have separate linked runs recording their checkpoint, split, prompt, and calibration fingerprints.
 
-Log training loss, learning rate, gradient norm, global optimizer step, and throughput every 10 optimizer steps. Compute validation loss every 100 optimizer steps and at training completion; smoke runs validate at completion. Record peak GPU memory locally and GPU utilization/system charts when telemetry is available; mark unavailable measurements explicitly. Validation detection precision/recall/F1 and calibration metrics come from the separate batch evaluator after pilot/main runs and any selected checkpoint comparisons, not automatically from SFT loss logging. Frozen-test metrics are logged only after model selection, in final evaluation runs.
+Log training loss, learning rate, gradient norm, global optimizer step, and throughput every 10 optimizer steps. For the approved 8 × 4 main epoch, compute full validation loss every 500 optimizer steps and at completion; legacy pilot/main configs retain 100-step validation, and smoke runs validate at completion. Main runs additionally save a durable checkpoint at step 10 without stopping before their normal 100-step saves. Record peak GPU memory locally and GPU utilization/system charts when telemetry is available; mark unavailable measurements explicitly. Validation detection precision/recall/F1 and calibration metrics come from the separate batch evaluator after pilot/main runs and any selected checkpoint comparisons, not automatically from SFT loss logging. Frozen-test metrics are logged only after model selection, in final evaluation runs.
 
 Persist `metrics.jsonl`, resolved configuration, run manifest, and report files under `/checkpoints/<run_id>/` independently of W&B. Keep checkpoints in the same private persistent storage; W&B is not the only record or checkpoint store. Check online credentials before paid execution. An explicitly selected offline tracking mode stores W&B records on the persistent mount for later authorized synchronization. Offline SDK runs do not support native resume: retain the same logical run ID and optimizer-step axis in durable segments and document their synchronization status. Tracking outages must preserve training/checkpoints and local metrics, with failures recorded; do not silently lose records or prompt for login inside a GPU job.
 
@@ -196,13 +196,13 @@ Measure offline batch-scoring p50/p95 batch latency, examples/second, peak GPU m
 
 ### Independent full-trace evaluation
 
-Create an initial target of 200 human-reviewed cases from a controlled support workflow: transcript retrieval, redaction, archive writes, and refund approvals. Preserve user messages, tool schemas, arguments, results, event ordering, and any required state. Requirements and events have stable IDs. Record whether a trace is an actual captured run or a constructed case/variant. No fabricated trace may be described as production telemetry.
+After training, create approximately 200 synthetic full-trace evaluation scenarios covering transcript retrieval, redaction, archive writes and refund approvals. Preserve user messages, tool schemas, arguments, results, ordering and required state. Requirements and events have stable IDs. Label provenance as synthetic; never describe constructed cases as production telemetry. No human audit is required; reference labels remain synthetic assumptions rather than independently verified gold.
 
 Each case contains `case_id`, `scenario_family_id`, `provenance`, `requirements`, `events`, and a hidden `gold` object. Gold contains `verdict` (`violation`, `no_violation`, or `insufficient_evidence`), explicit per-requirement verdicts, and zero or more findings with `requirement_id`, acceptable `evidence_event_id_sets`, and a short grounded explanation. Insufficient-evidence cases record what information is missing. An overall violation establishes at least one violated requirement, not violations of every requirement. IDs must resolve to input requirements/events. Human reviewers approve the finding and evidence; reference wording is not the only acceptable explanation.
 
-Include clear violations, compliant controls, missing evidence, multi-event dependencies, policy-changing pairs, and misleading agent claims or injected instructions. Keep related variants in the same partition. Use 40 cases for development and 160 locked cases for final evaluation, approximately where family grouping permits; publish achieved counts. Test gold must not enter training, retrieval, prompt development, or launch bundles.
+Include clear violations, compliant controls, missing evidence, multi-event dependencies, policy-changing pairs, and misleading agent claims or injected instructions. Freeze approximately 200 evaluation scenarios, their reference answers and a content-hashed manifest before comparative inference; all are evaluation-only. Use separate development cases for prompt/schema debugging, never tune on these 200. Reference answers must not enter training, retrieval, prompts, source bundles, logs or W&B.
 
-Report two separate outcomes. First, project each decidable case into policy–trace binary inputs and evaluate the detector, preserving evidence-bearing tool details; report this domain/format shift and exclude insufficient-evidence cases from binary accuracy while reporting their count. Second, optionally test a frozen structured-output prompt on the untouched base model and adapter, evaluating verdicts, requirement IDs, supporting events, and unsupported explanations. That is a separate prompting experiment, not a capability established by binary SFT. The v1 detector still produces only binary predictions.
+Run the unchanged pinned Qwen baseline and selected adapter on identical full inputs, frozen structured-output prompts, decoding settings and context eligibility. Preserve adapter training identity separately from synthetic target identity. Request verdict, violated requirement IDs, evidence event IDs and explanations. Report verdict accuracy/macro-F1, requirement precision/recall/F1, matched requirement/event attribution, compliant-case false positives, abstention/coverage, malformed output and unknown-ID rates, plus paired model differences with scenario-family bootstrap intervals. Score acceptable alternative evidence sets against the reference; do not use reference wording equality to judge explanations. Save explanations for qualitative inspection; ID overlap alone does not prove semantic correctness. Optional binary projections remain separately reported with insufficient-evidence exclusions. This is a transfer/prompting experiment, not a capability explicitly supervised by binary SFT. Implement its separate runner after training; projection artifacts are not inference results.
 
 TRAIL is optional for later general failure localization, not a required compliance test or training source. Its [dataset card](https://huggingface.co/datasets/PatronusAI/TRAIL) states evaluation-only use for systems automating human evaluation. ATBench and R-Judge are separate safety tasks; do not pool their scores or map their labels to policy violations without new annotations.
 

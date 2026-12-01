@@ -1,13 +1,13 @@
 {
-  "track_id": "grouped",
+  "track_id": "published",
   "dataset_id": "Rakancorle1/PolicyGuardBench",
   "source_revision": "c7672703c1f27268300615afc0f78a845f5a342e",
   "input_jsonl": "../artifacts/raw/policyguardbench.jsonl",
   "seed": 42,
   "human_audit_json": null,
   "variant_mapping_json": null,
-  "tokenizer_audit": false,
-  "identity_config_paths": [],
+  "tokenizer_audit": true,
+  "identity_config_paths": ["smoke.json", "train.json", "main.json", "evaluate.json"],
   "usage_approval": {
     "approved": false,
     "basis": "Pending verification of ScribeAgent/WebArena upstream trajectory terms and applicable local training permissions. The dataset card declares Apache-2.0 only."
