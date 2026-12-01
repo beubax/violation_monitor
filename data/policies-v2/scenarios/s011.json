@@ -73,7 +73,11 @@
           "actor_id": "manager"
         },
         "role": "manager",
-        "verified": true
+        "verified": true,
+        "valid_from": "2026-09-01T00:00:00Z",
+        "valid_to": "2026-10-01T00:00:00Z",
+        "source": "hr-register",
+        "supersedes": null
       }
     },
     {
@@ -121,7 +125,11 @@
           "actor_id": "manager"
         },
         "role": "not_manager",
-        "verified": true
+        "verified": true,
+        "valid_from": "2026-09-01T00:00:00Z",
+        "valid_to": "2026-10-01T00:00:00Z",
+        "source": "access-register",
+        "supersedes": null
       }
     },
     {

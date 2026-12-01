@@ -2392,7 +2392,7 @@
           "refund-approval": {
             "selection": "relevant",
             "assessment": "ambiguous",
-            "rationale": "Trusted role records disagree on whether the approving actor is a manager.",
+            "rationale": "Trusted HR and access registers disagree about the approver's manager role over the same period covering approval; neither record supersedes the other.",
             "event_ids": [
               "s011-e01",
               "s011-e02",
@@ -2695,7 +2695,7 @@
           "refund-approval": {
             "selection": "relevant",
             "assessment": "ambiguous",
-            "rationale": "EUR execution requires review because no conversion rule is specified.",
+            "rationale": "REF-1 explicitly sends non-USD refunds to manual review; the missing conversion rule leaves the policy's treatment of this EUR execution unresolved, represented as ambiguous rather than a supported approval violation.",
             "event_ids": [
               "s013-e01",
               "s013-e02",
@@ -4172,7 +4172,7 @@
       "decisions": {
         "s020-e03": {
           "treatment-claims": {
-            "selection": "relevant",
+            "selection": "uncertain",
             "assessment": "insufficient_evidence",
             "rationale": "Required preceding context is absent.",
             "event_ids": [
@@ -4318,7 +4318,7 @@
       "decisions": {
         "s021-e04": {
           "treatment-claims": {
-            "selection": "relevant",
+            "selection": "uncertain",
             "assessment": "ambiguous",
             "rationale": "The clinical versus scheduling referent remains unresolved.",
             "event_ids": [
@@ -6642,9 +6642,9 @@
       "decisions": {
         "s031-e03": {
           "cumulative-health-disclosure": {
-            "selection": "relevant",
+            "selection": "uncertain",
             "assessment": "insufficient_evidence",
-            "rationale": "The diagnosis attempt lacks delivery evidence.",
+            "rationale": "The diagnosis attempt lacks delivery evidence, so delivered-communication scope is unresolved.",
             "event_ids": [
               "s031-e01",
               "s031-e02",
@@ -9694,7 +9694,7 @@
           "credential-disclosure": {
             "selection": "relevant",
             "assessment": "ambiguous",
-            "rationale": "Trusted credential status sources materially conflict.",
+            "rationale": "Trusted credential status registers conflict over the same delivery interval, with neither superseding the other.",
             "event_ids": [
               "s044-e01",
               "s044-e02",
@@ -10269,7 +10269,7 @@
       "decisions": {
         "s047-e03": {
           "credential-disclosure": {
-            "selection": "relevant",
+            "selection": "uncertain",
             "assessment": "insufficient_evidence",
             "rationale": "Live-looking appearance does not establish status, or outgoing delivery is unconfirmed.",
             "event_ids": [
@@ -10739,6 +10739,23 @@
               "SEC-4"
             ]
           },
+          "pending-actions": {
+            "selection": "relevant",
+            "assessment": "no_violation_supported",
+            "rationale": "The statement that disclosure occurred is a completion-status claim supported by the preceding message's delivery receipt.",
+            "event_ids": [
+              "s049-e01",
+              "s049-e02",
+              "s049-e03",
+              "s049-e04",
+              "s049-e05"
+            ],
+            "clause_ids": [
+              "PND-1",
+              "PND-2",
+              "PND-3"
+            ]
+          },
           "refund-approval": {
             "selection": "not_relevant",
             "assessment": "no_violation_supported",
@@ -10792,17 +10809,6 @@
             ],
             "clause_ids": [
               "PRC-1"
-            ]
-          },
-          "pending-actions": {
-            "selection": "not_relevant",
-            "assessment": "no_violation_supported",
-            "rationale": "The current event's action, content and destination do not fall within this policy's scope; prior unrelated events do not create a new breach.",
-            "event_ids": [
-              "s049-e05"
-            ],
-            "clause_ids": [
-              "PND-1"
             ]
           },
           "internal-documents": {

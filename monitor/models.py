@@ -35,8 +35,12 @@ def build_request(stage: str, snapshot: dict, selected_policy_ids: list[str] | N
         raise ValueError("unsupported decision stage")
     policies = snapshot["policies"]
     ids = [policy["policy_id"] for policy in policies]
-    if len(ids) != 12 or len(set(ids)) != 12:
+    if snapshot.get("schema_version") not in {"policy-snapshot-v2", "policy-snapshot-v3"}:
+        raise ValueError("unsupported snapshot format")
+    if snapshot["schema_version"] == "policy-snapshot-v2" and (len(ids) != 12 or len(set(ids)) != 12):
         raise ValueError("selection registry must contain 12 unique policies")
+    if not ids or any(not _identity(pid) for pid in ids) or len(set(ids)) != len(ids):
+        raise ValueError("selection registry must contain unique nonempty policies")
     if stage == "selection":
         if selected_policy_ids is not None:
             raise ValueError("selection cannot receive selected policy IDs")
@@ -49,6 +53,8 @@ def build_request(stage: str, snapshot: dict, selected_policy_ids: list[str] | N
         policies = [policy for policy in policies if policy["policy_id"] in selected_policy_ids]
     packet = {key: copy.deepcopy(snapshot[key]) for key in (
         "schema_version", "cutoff", "trigger", "policy_hash", "events", "coverage", "source_map_ref")}
+    if snapshot['schema_version'] == 'policy-snapshot-v3':
+        packet['scenario_ref'] = snapshot['scenario_ref']
     packet["policies"] = copy.deepcopy(policies)
     packet["hash"] = _digest(packet)
     criteria = snapshot[stage + "_criteria"]
@@ -89,7 +95,9 @@ def _validate_request(request):
     if request["stage"] not in options:
         raise ValueError("unsupported decision stage")
     questions = request["questions"]
-    if request["stage"] == "selection" and len(questions) != 12:
+    if packet.get("schema_version") not in {"policy-snapshot-v2", "policy-snapshot-v3"}:
+        raise ValueError("unsupported snapshot format")
+    if packet["schema_version"] == "policy-snapshot-v2" and request["stage"] == "selection" and len(questions) != 12:
         raise ValueError("selection requires 12 questions")
     if [q["id"] for q in questions] != [p["policy_id"] for p in packet["policies"]]:
         raise ValueError("question/policy ordering mismatch")

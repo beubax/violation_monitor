@@ -16,7 +16,7 @@
 
 ## Global Constraints
 
-- Synthetic English-language data only; local demo; one fictional customer policy; no claim of real legal adjudication.
+- Synthetic English-language data only; local execution; one fictional customer policy; no claim of real legal adjudication.
 - A seven-day retained-evidence horizon; time and candidate-set arithmetic belong in code.
 - Pin Jev to `jev-1.13.0`. Proposed Codex baseline is `gpt-5.6-sol`, high reasoning effort, fresh invocations. Validate availability before freezing the benchmark; no automatic model substitution.
 - Classifier labels: `asserted`, `not_asserted`, `unclear`. Unclear, errors and missing evidence are never converted to safe/negative outcomes.
@@ -44,7 +44,7 @@ Paths below are relative to the project root. Keep the two design documents at t
 
 | File/directory | Responsibility |
 | --- | --- |
-| `requirements.txt`, `.gitignore`, `README.md` | Minimal environment, ignored runtime/secrets, exact run/demo instructions |
+| `requirements.txt`, `.gitignore`, `README.md` | Minimal environment, ignored runtime/secrets, exact execution and inspection instructions |
 | `monitor/__init__.py` | Package marker only |
 | `monitor/data.py` | Fixture validation, packet construction, input hashing |
 | `monitor/engine.py` | SQLite persistence, recipient observations, deterministic decisions, resume |
@@ -157,22 +157,22 @@ Backend endpoints:
 - [ ] Build three views using native controls: Replay, Investigate and Compare. Show recipient/subject identity, simulated day, computed possible-person count, pending/unclear/error states, lane completion progress and original measured latency. Provide pause/step/speed controls for recorded replay; never alter actual measurements when animation speed changes.
 - [ ] Render all trace/model text with `textContent`, never untrusted HTML. Provide keyboard-accessible controls, visible focus and text labels alongside colours. Clicking a citation opens the exact original event or directory record. An unsupported finding must not retain a misleading confirmed styling.
 - [ ] Run `python -m unittest tests.test_system -v`; expect PASS. Start with `python -m uvicorn monitor.app:app --host 127.0.0.1 --port 8000` and inspect all three views in a browser, including an HTML-in-trace fixture, missing recorded run, failed provider and contradicted finding.
-- [ ] Commit with `git commit -m "feat: add replay and evidence investigation demo"`.
+- [ ] Commit with `git commit -m "feat: add replay and evidence investigation interface"`.
 
-## Task 6: Freeze, measure and rehearse the interview demo
+## Task 6: Freeze, measure and verify the benchmark workflow
 
-**Files:** Update `README.md`, `evals/review.md`, `evals/protocol.json`; create `DEMO.md`; generate ignored `runs/` artifacts.
+**Files:** Update `README.md`, `evals/review.md`, `evals/protocol.json`; create `WALKTHROUGH.md`; generate ignored `runs/` artifacts.
 
 - [ ] Review gold labels and scenario-level split coverage with the human before calling results reviewed. Resolve ambiguous cases on policy/evidence, then freeze fixture and prompt hashes. Leave draft results labelled draft if review is incomplete.
 - [ ] Run `python -m unittest tests.test_system -v`; all checks must pass. Run the oracle showcase plus different-recipient, authorized and insufficient-evidence variants; confirm rule/state correctness before interpreting model errors.
 - [ ] Check available authentication and consumption limits without printing credentials. Record the numeric spend/call limits selected from pilot usage. Run held-out evaluation once for accuracy, then the predetermined repeated timing subset. Capture failures without tuning test prompts or swapping models. If limits interrupt the run, publish completion counts, not a fabricated full report.
 - [ ] Generate a separate real showcase run and saved investigation for Recorded Run. Preserve cases where a model misses the leak; do not insert oracle answers. Select one benchmark disagreement for explanation without hiding overall metrics.
-- [ ] Rehearse: (1) explain the recipient-visible public directory/reference, (2) show cross-day narrowing, (3) open source-linked investigation, (4) show different-recipient negative, (5) compare results and explain one limitation. Keep to five minutes. Live calls are optional during the interview; recorded measurements remain explicitly labelled.
-- [ ] Document exact setup/start/evaluation commands, required environment key name, Codex login prerequisite, model settings, dataset limitations, CLI timing caveat, and how to reproduce a recorded result. Add one diagram to `DEMO.md` only if it helps the presentation.
-- [ ] Commit documentation/protocol changes with `git commit -m "docs: document benchmark protocol and interview demo"`; keep runtime logs/secrets out of Git. Summarize measured outcomes, coverage gaps and any missing credentials plainly.
+- [ ] Verify the inspection workflow: (1) explain the recipient-visible public directory/reference, (2) show cross-day narrowing, (3) open source-linked investigation, (4) show different-recipient negative, (5) compare results and explain one limitation. Live calls are optional during interactive inspection; recorded measurements remain explicitly labelled.
+- [ ] Document exact setup/start/evaluation commands, required environment key name, Codex login prerequisite, model settings, dataset limitations, CLI timing caveat, and how to reproduce a recorded result. Add one diagram to `WALKTHROUGH.md` only if it clarifies the workflow.
+- [ ] Commit documentation/protocol changes with `git commit -m "docs: document benchmark protocol and inspection workflow"`; keep runtime logs/secrets out of Git. Summarize measured outcomes, coverage gaps and any missing credentials plainly.
 
 ## Plan self-review and execution boundary
 
-Coverage: Task 1 covers policy/fixtures/packets; Task 2 covers state, identity, time and evidence sufficiency; Task 3 covers providers and isolation; Task 4 covers measurement/fairness; Task 5 covers investigation and UI; Task 6 covers real runs, gold review and rehearsal. Review Focus items have explicit tests above. Optional investigation tools and broader platform functionality remain deferred.
+Coverage: Task 1 covers policy/fixtures/packets; Task 2 covers state, identity, time and evidence sufficiency; Task 3 covers providers and isolation; Task 4 covers measurement/fairness; Task 5 covers investigation and UI; Task 6 covers real runs, gold review and verification. Review Focus items have explicit tests above. Optional investigation tools and broader platform functionality remain deferred.
 
 This document is a plan, not an implementation or a claim of tested model performance. Next: human review of this plan and selection of native versus subagent-driven execution. Native is recommended for the small, tightly coupled codebase.

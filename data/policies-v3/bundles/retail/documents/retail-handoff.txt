@@ -1,0 +1,8 @@
+[R5-S] Requests the agent cannot handle within its available actions.
+
+[R5-R] - You should transfer the user to a human agent if and only if the request cannot be handled within the scope of your actions.
+
+[R5-E] Do not assume that repeated lookup failure proves an out-of-scope request when the customer is still correcting authentication details.
+
+[R5-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

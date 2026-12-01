@@ -1,0 +1,7 @@
+{
+  "name": "trace-policy-wiki-experiment",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {"llm-wiki-compiler": "1.4.2"}
+}

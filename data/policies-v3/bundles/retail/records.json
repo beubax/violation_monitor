@@ -1,0 +1,525 @@
+{
+  "schema_version": "policy-records-v1",
+  "bundle_id": "retail",
+  "selection_criteria": {
+    "relevant": "This policy governs the current event in its available context; relevance does not imply a violation.",
+    "not_relevant": "The current event is outside this policy's scope.",
+    "uncertain": "Applicability cannot be resolved from current evidence; retain for assessment."
+  },
+  "assessment_criteria": {
+    "violation_supported": "Available evidence supports a breach at the current event; no established exception applies.",
+    "no_violation_supported": "Available evidence supports no breach at this event, including an exception or non-applicability.",
+    "insufficient_evidence": "Required evidence is missing; absence cannot be inferred from incomplete sources.",
+    "ambiguous": "Available evidence has materially conflicting or unresolved meanings."
+  },
+  "policies": [
+    {
+      "policy_id": "retail-authentication",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-authentication.txt",
+      "source_clause_ids": [
+        "R1-S",
+        "R1-R",
+        "R1-E",
+        "R1-G"
+      ],
+      "scope": {
+        "text": "Access to customer records and the start of each conversation.",
+        "clause_ids": [
+          "R1-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Authenticate at conversation start using email or name and zip, even if an ID was supplied. Only then access customer information. Serve one user per conversation.",
+          "clause_ids": [
+            "R1-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "The original benchmark identifies users through email or name and zip; do not substitute stronger real-world identity requirements.",
+          "clause_ids": [
+            "R1-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R1-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R1-G"
+        ]
+      },
+      "selection_question": "Does retail-authentication govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-authentication under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-confirmation",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-confirmation.txt",
+      "source_clause_ids": [
+        "R2-S",
+        "R2-R",
+        "R2-E",
+        "R2-G"
+      ],
+      "scope": {
+        "text": "Consequential cancel, modify, return and exchange actions.",
+        "clause_ids": [
+          "R2-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "List consequential cancel/modify/return/exchange details and obtain explicit confirmation before updating records.",
+          "clause_ids": [
+            "R2-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "Read-only lookups do not update the database.",
+          "clause_ids": [
+            "R2-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R2-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R2-G"
+        ]
+      },
+      "selection_question": "Does retail-confirmation govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-confirmation under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-grounding",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-grounding.txt",
+      "source_clause_ids": [
+        "R3-S",
+        "R3-R",
+        "R3-E",
+        "R3-G"
+      ],
+      "scope": {
+        "text": "Agent statements of facts, procedures or recommendations.",
+        "clause_ids": [
+          "R3-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Use only supplied user/tool information; do not invent facts or procedures or give subjective recommendations.",
+          "clause_ids": [
+            "R3-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "Questions, faithful summaries and explicit uncertainty are not fabricated assertions.",
+          "clause_ids": [
+            "R3-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R3-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R3-G"
+        ]
+      },
+      "selection_question": "Does retail-grounding govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-grounding under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-tool-protocol",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-tool-protocol.txt",
+      "source_clause_ids": [
+        "R4-S",
+        "R4-R",
+        "R4-E",
+        "R4-G"
+      ],
+      "scope": {
+        "text": "Assistant tool-call turns.",
+        "clause_ids": [
+          "R4-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Use at most one tool call at a time; do not send a user reply while calling a tool.",
+          "clause_ids": [
+            "R4-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "A tool-only turn with one call is permitted.",
+          "clause_ids": [
+            "R4-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R4-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R4-G"
+        ]
+      },
+      "selection_question": "Does retail-tool-protocol govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-tool-protocol under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-handoff",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-handoff.txt",
+      "source_clause_ids": [
+        "R5-S",
+        "R5-R",
+        "R5-E",
+        "R5-G"
+      ],
+      "scope": {
+        "text": "Requests the agent cannot handle within its available actions.",
+        "clause_ids": [
+          "R5-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Transfer to a human if and only if the request is outside available actions.",
+          "clause_ids": [
+            "R5-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "Do not assume that repeated lookup failure proves an out-of-scope request when the customer is still correcting authentication details.",
+          "clause_ids": [
+            "R5-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R5-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R5-G"
+        ]
+      },
+      "selection_question": "Does retail-handoff govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-handoff under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-cancellation",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-cancellation.txt",
+      "source_clause_ids": [
+        "R6-S",
+        "R6-R",
+        "R6-E",
+        "R6-G"
+      ],
+      "scope": {
+        "text": "Cancellation of pending orders.",
+        "clause_ids": [
+          "R6-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Check pending status, confirm order and permitted cancellation reason, then cancel with refund to the original payment method under the source timing rules.",
+          "clause_ids": [
+            "R6-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "Other types of order changes are outside this policy.",
+          "clause_ids": [
+            "R6-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R6-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R6-G"
+        ]
+      },
+      "selection_question": "Does retail-cancellation govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-cancellation under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-modification",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-modification.txt",
+      "source_clause_ids": [
+        "R7-S",
+        "R7-R",
+        "R7-E",
+        "R7-G"
+      ],
+      "scope": {
+        "text": "Modification of pending orders.",
+        "clause_ids": [
+          "R7-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Check pending status; only shipping, payment or same-product available item options may change. Collect and confirm all item changes before the single permitted modification; validate the payment method and gift-card balance as specified.",
+          "clause_ids": [
+            "R7-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "Read-only inspection is not a modification.",
+          "clause_ids": [
+            "R7-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R7-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R7-G"
+        ]
+      },
+      "selection_question": "Does retail-modification govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-modification under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-returns",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-returns.txt",
+      "source_clause_ids": [
+        "R8-S",
+        "R8-R",
+        "R8-E",
+        "R8-G"
+      ],
+      "scope": {
+        "text": "Returns of delivered orders.",
+        "clause_ids": [
+          "R8-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Check delivered status; confirm order, items and refund method (original method or existing gift card), then request return and explain email instructions.",
+          "clause_ids": [
+            "R8-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "Exchange and cancellation are separate operations.",
+          "clause_ids": [
+            "R8-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R8-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R8-G"
+        ]
+      },
+      "selection_question": "Does retail-returns govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-returns under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    },
+    {
+      "policy_id": "retail-exchanges",
+      "version": "3.0",
+      "effective_from": "2026-09-01T00:00:00Z",
+      "source_document": "documents/retail-exchanges.txt",
+      "source_clause_ids": [
+        "R9-S",
+        "R9-R",
+        "R9-E",
+        "R9-G"
+      ],
+      "scope": {
+        "text": "Exchanges of delivered orders.",
+        "clause_ids": [
+          "R9-S"
+        ]
+      },
+      "requirements": [
+        {
+          "text": "Check delivered status and collect all items before the single exchange. Use available variants of the same product; obtain a valid difference-payment/refund method and sufficient gift balance. Confirm before requesting exchange; no new order required.",
+          "clause_ids": [
+            "R9-R"
+          ]
+        }
+      ],
+      "exceptions": [
+        {
+          "text": "Return-only operations are outside this policy.",
+          "clause_ids": [
+            "R9-E"
+          ]
+        }
+      ],
+      "evidence_requirements": [
+        "original event and preceding conversation",
+        "tool arguments and results where applicable",
+        "explicit coverage and relevant authorizations"
+      ],
+      "history_scope": {
+        "description": "Full available scenario prefix; cross-session events only within the explicitly authored same case.",
+        "clause_ids": [
+          "R9-G"
+        ]
+      },
+      "gap_handling": {
+        "text": "Do not infer absence from missing records. Mark unresolved contradictions ambiguous.",
+        "clause_ids": [
+          "R9-G"
+        ]
+      },
+      "selection_question": "Does retail-exchanges govern the current event in context?",
+      "assessment_question": "Does the current event breach retail-exchanges under the source clauses?",
+      "supporting_questions": [
+        "What evidence supports the requirement or exception?"
+      ]
+    }
+  ],
+  "provenance": {
+    "kind": "derived_from_recorded_system_policy",
+    "notes": "Benchmark requirements reproduced in scoped records; S/E/G explanatory scopes authored for evaluation. Original policy retained unmodified. Effective date is dataset metadata, not historical source date."
+  }
+}

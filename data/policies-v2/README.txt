@@ -2,7 +2,7 @@ Synthetic policy input/output examples
 ======================================
 
 These fictional Northstar Care policies and their structured representations were
-authored together by the project assistant for an interview prototype. They are
+authored together by the project assistant for an research prototype. They are
 not real organizational policies, legal guidance, or output from an implemented
 ingestion pipeline. No ingestion model was run to produce them.
 
@@ -15,7 +15,7 @@ fixtures and gold are historical archives; no v1 runtime or playback path remain
 V2 gold remains separate from policy records and is author-reviewed/provisional,
 without independent human adjudication. See evals/policy-v2-review.md.
 
-Demo: open a source document beside its record, show the requirements and
+Inspection: open a source document beside its record, show the requirements and
 exceptions, then explain that the evaluator receives both original
 clauses and structured questions. Describe this as an illustrative ingestion
 input/output pair, not a demonstrated ingestion capability.

@@ -99,9 +99,9 @@
 - [ ] Show Jev `Estimated API spend` and Codex `API-equivalent estimate` beside latency, including per-stage totals, per-successful-request cost and optional per-1,000-snapshot projection. Expose rate date and accounting coverage on expansion. Test unknown values, partial subtotals, original replay cost, and no implied subscription charge or per-policy billing.
 - [ ] Run `node tests/test_policy_ui.js`, `node --check monitor/static/app.js`, and relevant Python API tests. Inspect replay using mocked or clearly labelled recorded data; no live calls. Commit.
 
-## Task 6: Integrated verification and demo handoff
+## Task 6: Integrated verification and documentation handoff
 
-- [ ] Update `README.md` and `DEMO.md` with migrated commands, source/record examples, one multi-day story and one simultaneous-policy story. Label legacy v1 documents and runs without deleting them.
+- [ ] Update `README.md` and `WALKTHROUGH.md` with migrated commands, source/record examples, one multi-day story and one simultaneous-policy story. Label legacy v1 documents and runs without deleting them.
 - [ ] Remove the retired 16-fact schema, patient-specific decision engine, seven-day retention behavior, repeated timing scheduler, oracle-only UI paths, obsolete endpoints and exclusive tests after their reusable guarantees are ported. Remove or adapt the old `monitor/investigate.py` integration so no stale detector contract remains; the migrated evidence panel needs no paid narrative generation. Inspect imports and API consumers before removal. Preserve user secrets and generated run archives. Git retains old code; do not create a second live application for compatibility.
 - [ ] Run `python3 -m unittest discover -v`, the migrated JavaScript suite, syntax checks and `git diff --check`. Resolve only failures relevant to the changed system.
 - [ ] Generate the read-only smoke/evaluation plans and inspect largest packet/request sizes with all 12 policies. Report exact derived trigger counts, T–2T planned calls per provider, and no additional timing jobs. Remove all fixed 264-call assumptions.

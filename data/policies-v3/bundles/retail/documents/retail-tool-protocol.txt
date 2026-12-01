@@ -1,0 +1,8 @@
+[R4-S] Assistant tool-call turns.
+
+[R4-R] - You should at most make one tool call at a time, and if you take a tool call, you should not respond to the user at the same time. If you respond to the user, you should not make a tool call.
+
+[R4-E] A tool-only turn with one call is permitted.
+
+[R4-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

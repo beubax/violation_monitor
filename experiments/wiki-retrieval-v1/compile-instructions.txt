@@ -1,0 +1,12 @@
+This is a corporate policy evidence wiki, not an evaluation or violation classifier.
+Never infer facts about traces or produce violation verdicts. Preserve scope, exceptions,
+and original bracketed clause identifiers exactly. Do not invent behavioral obligations.
+Quote each source's leading Scope boundary verbatim with its precise source line citation.
+Extract at most two focused concepts per source document: its policy/procedure and a
+distinct scope/exception topic only if necessary. Prefer source-specific concepts with
+department-qualified names to avoid merging unrelated policies into one generic page.
+Original bracketed clauses are authoritative; surrounding explanatory prose is nonbinding.
+For EACH authoritative clause, quote its entire text verbatim in the page body with a
+precise source line-range citation. Include nearby exception and scope clauses together.
+Do not rewrite exception clauses or make incompatible domains sound interchangeable.
+Keep pages concise and richly cited. Reference related concepts using meaningful links.

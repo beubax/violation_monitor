@@ -21,6 +21,45 @@ def usd(value):
     return format(value.normalize(), 'f') if value is not None else None
 
 
+def combine_costs(costs):
+    """Sum physical attempts or attribution components without conflating billing bases."""
+    known = sum((Decimal(c.get('known_subtotal_usd', c.get('amount_usd') or '0')) for c in costs), Decimal(0))
+    missing = sum(c.get('amount_usd') is None for c in costs)
+    new = [c for c in costs if not c.get('mock') and not c.get('replayed')]
+    return {'currency': 'USD', 'amount_usd': None if missing else usd(known),
+            'known_subtotal_usd': usd(known), 'unknown_components': missing,
+            'bases': sorted({c['basis'] for c in costs if c.get('basis')}),
+            'subscription_amount_usd': None,
+            'new_spend_usd': (usd(sum((Decimal(c['amount_usd']) for c in new), Decimal(0)))
+                              if all(c.get('amount_usd') is not None and c.get('basis') == 'estimated_api_spend' for c in new) else None)}
+
+
+def estimate_signals_cost(usage, rate_card=None, model=None):
+    """API equivalent only; credits and subscription billing remain separate."""
+    result = {'basis': 'api_equivalent_estimate', 'amount_usd': None, 'currency': 'USD',
+              'model': model, 'model_identity_available': bool(model), 'rate_card': copy.deepcopy(rate_card),
+              'subscription_amount_usd': None, 'missing_fields': []}
+    if not rate_card or not (model and rate_card.get('model') == model or
+                            rate_card.get('assumption') is True and rate_card.get('retrieved_on')):
+        result['missing_fields'] = ['unknown_model_or_rate_card']
+        return result
+    if rate_card.get('assumption') is True:
+        result['basis'] = 'dated_rate_assumption'
+    counts = [usage.get(key) for key in ('input_tokens', 'cache_read_tokens', 'output_tokens')] if isinstance(usage, dict) else []
+    if len(counts) != 3 or any(type(n) is not int or n < 0 for n in counts) or counts[1] > counts[0]:
+        result['missing_fields'] = ['invalid_or_missing_token_counts']
+        return result
+    try:
+        rates = [Decimal(str(rate_card[key])) for key in ('input', 'cached', 'output')]
+        if any(not rate.is_finite() or rate < 0 for rate in rates):
+            raise ValueError('invalid rates')
+        total, cache, output = counts
+        result['amount_usd'] = usd(((total-cache)*rates[0] + cache*rates[1] + output*rates[2]) / Decimal(1000000))
+    except (KeyError, ValueError, InvalidOperation):
+        result['missing_fields'] = ['invalid_rate_card']
+    return result
+
+
 def normalize_usage(provider, raw, cli_version=None):
     """No public 0.156.1 contract establishes cache-write inclusion semantics.
 

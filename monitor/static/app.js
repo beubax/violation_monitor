@@ -1,38 +1,26 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let run = null, frame = 0, timer = null, runPoll = null, runGeneration = 0, policies = [];
+let run = null, policies = [], scenarios = [], generation = 0, libraryBundles = {};
+const names = {jev:'Jev 1.13', codex:'Codex · GPT-5.6 Sol', jev_signals:'Jev → Signals', codex_signals:'Codex → Signals'};
 function node(tag, text, parent, className) {
-  const element = document.createElement(tag);
-  if (text !== undefined) element.textContent = typeof text === 'string' ? text : JSON.stringify(text, null, 2);
-  if (className) element.className = className;
-  if (parent) parent.append(element);
-  return element;
+  const el = document.createElement(tag);
+  if (text !== undefined) el.textContent = typeof text === 'string' ? text : JSON.stringify(text, null, 2);
+  if (className) el.className = className;
+  if (parent) parent.append(el);
+  return el;
 }
-async function api(path, options) {
-  const response = await fetch(path, options), result = await response.json();
-  if (!response.ok) { const error = Error(result.detail || response.statusText); error.status = response.status; throw error; }
+function details(label, record, parent) {
+  const d = node('details', undefined, parent); node('summary', label, d); node('pre', record, d); return d;
+}
+async function api(path) {
+  const response = await fetch(path), result = await response.json();
+  if (!response.ok) throw Error(result.detail || response.statusText);
   return result;
 }
-function action(fn) { return async () => { try { $('notice').textContent = ''; await fn(); } catch (error) { $('notice').textContent = error.message; } }; }
-function options(id, rows, label) {
-  const select = $(id), previous = select.value;
-  select.replaceChildren();
-  for (const row of rows) { const option = node('option', label(row), select); option.value = row.id; }
-  select.value = rows.some(row => row.id === previous) ? previous : rows[0]?.id || '';
-}
-const value = v => v == null ? 'unknown / not measured' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-function details(label, record, parent) { const d = node('details', undefined, parent); node('summary', label, d); node('pre', record, d); return d; }
-function showEvidence(snapshot, policyId = null) {
-  const selectedPolicy = snapshot.snapshot.policies.find(p => p.policy_id === policyId);
-  $('source-text').textContent = JSON.stringify({label:'Available evidence; model-selected proof or citations are not supplied',
-    trigger:snapshot.trigger, packet_reference:snapshot.snapshot_id, source_map_reference:snapshot.snapshot.source_map_ref,
-    source_map:snapshot.source_map, raw_events:snapshot.snapshot.events, coverage:snapshot.snapshot.coverage,
-    policy:selectedPolicy || null}, null, 2);
-  $('source-dialog').showModal();
-}
-function evidenceButton(label, snapshot, parent, policyId = null) {
-  const button = node('button', label, parent); button.addEventListener('click', () => showEvidence(snapshot, policyId));
-}
+function action(fn) { return async () => {
+  $('notice').hidden = true;
+  try { await fn(); } catch (error) { $('notice').textContent = error.message; $('notice').hidden = false; }
+}; }
 function renderPolicies() {
   $('policy-list').replaceChildren();
   for (const policy of policies) {
@@ -45,186 +33,347 @@ function renderPolicies() {
     node('pre', Object.fromEntries(Object.entries(policy).filter(([key]) => !['source_text','source_clauses'].includes(key))), record);
   }
 }
-function stop() { clearInterval(timer); timer = null; $('pause').textContent = 'Play'; }
-function cancelRunPoll() { clearTimeout(runPoll); runPoll = null; runGeneration++; stop(); }
-function play() {
-  stop(); $('pause').textContent = 'Pause';
-  timer = setInterval(() => { frame = Math.min(frame + 1, run.snapshots.length); renderReplay(); if (frame === run.snapshots.length) stop(); }, Number($('speed').value) || 1000);
+function restore(value, map) {
+  if (typeof value === 'string') return map[value] || value;
+  if (Array.isArray(value)) return value.map(v => restore(v, map));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,restore(v,map)]));
+  return value;
+}
+function capturedLogs(saved, provider) {
+  if (saved.trace) {
+    let findings=saved.pipelines?.[provider]?.localized_findings;
+    if (!findings) {
+      if (saved.lane_metadata?.[provider]?.retrospective || provider.endsWith('_signals')) findings=(saved.retrospective_jobs || saved.signals_jobs || []).filter(j=>j.lane===provider && (provider.startsWith('codex_qwen_') || j.status==='completed')).flatMap(j=>(j.findings || []).map(f=>({...f,event_ids:[f.original_event_id]})));
+      else findings=(saved.snapshots || []).flatMap(snapshot=>{
+        const trigger=restore(snapshot.trigger,snapshot.source_map || {});
+        return (snapshot.findings || []).filter(f=>f.provider===provider && f.snapshot_id===snapshot.snapshot_id).map(f=>({policy_id:f.policy_id,mapping_status:'mapped',event_ids:[snapshot.original_trigger_event_id,...(trigger.kind==='tool_result' && trigger.call_event_id?[trigger.call_event_id]:[])]}));
+      });
+    }
+    return saved.trace.events.map(event => {
+      const flags = findings.filter(f => f.mapping_status === 'mapped' && (!f.scenario_id || f.scenario_id===saved.scenario_id) && (f.event_ids || []).includes(event.id));
+      const checks = (saved.snapshots || []).filter(s=>s.original_trigger_event_id===event.id && s.lanes[provider]).map(snapshot=>({snapshot,lane:snapshot.lanes[provider]}));
+      return {event,checks,flags,canonical:true};
+    });
+  }
+  const events = new Map();
+  for (const snapshot of saved.snapshots || []) {
+    const map = snapshot.source_map || {};
+    for (const raw of snapshot.snapshot.events) {
+      const event = restore(raw, map);
+      if (!events.has(event.id)) events.set(event.id, {event, checks:[]});
+    }
+    const id = snapshot.original_trigger_event_id || map[snapshot.trigger.id] || snapshot.trigger.id;
+    if (!events.has(id)) events.set(id, {event:{...restore(snapshot.trigger,map),id},checks:[]});
+    const lane = snapshot.lanes[provider];
+    if (lane) events.get(id).checks.push({lane,snapshot});
+  }
+  return [...events.values()].sort((a,b) => (a.event.sequence ?? 0)-(b.event.sequence ?? 0) || String(a.event.event_time).localeCompare(String(b.event.event_time)));
+}
+function resultFor(log) {
+  if (log.canonical) {
+    const reviews = [];
+    for (const {lane} of log.checks) {
+      for (const stage of ['selection','assessment']) {
+        const status=lane[stage]?.status;
+        if (status && !['completed','not_run_empty_selection','not_assessed'].includes(status)) reviews.push({answer:`${stage}: ${status}`});
+      }
+      for (const [id,answer] of Object.entries(lane.assessment?.answers || {})) if (['ambiguous','insufficient_evidence'].includes(answer)) reviews.push({id,answer});
+    }
+    return {flags:log.flags.map(f=>({...f,id:f.policy_id})),reviews};
+  }
+  const flags = [], reviews = [];
+  for (const {lane,snapshot} of log.checks) {
+    for (const [id,answer] of Object.entries(lane.assessment?.answers || {})) {
+      if (answer === 'violation_supported') flags.push({id,snapshot});
+      if (['ambiguous','insufficient_evidence'].includes(answer)) reviews.push({id,answer});
+    }
+    for (const stage of ['selection','assessment']) {
+      const status = lane[stage]?.status;
+      if (status && !['completed','not_run_empty_selection','not_assessed'].includes(status)) reviews.push({answer:`${stage}: ${status}`});
+    }
+  }
+  return {flags,reviews};
+}
+function policyButton(flag, parent) {
+  const policy = flag.snapshot?.snapshot.policies.find(p=>p.policy_id===flag.id) || Object.values(run?.policy_bundles || {}).flatMap(b=>b.policies).find(p=>p.policy_id===flag.id);
+  const button = node('button', flag.id.replaceAll('_',' ').replaceAll('-',' '), parent, 'policy-chip');
+  button.addEventListener('click', () => {
+    $('source-title').textContent = flag.id;
+    $('source-text').replaceChildren();
+    node('p', policy?.source_document || '', $('source-text'));
+    node('pre', policy?.source_clauses || policy || 'Policy unavailable', $('source-text'));
+    $('source-dialog').showModal();
+  });
+}
+function renderScenarios() {
+  const list = $('scenario-list'); list.replaceChildren();
+  const query = $('scenario-search').value.toLowerCase();
+  const ids = run?.scenario_ids || [];
+  $('scenario-count').textContent = ids.length;
+  for (const id of ids) {
+    const meta = (run.scenario_metadata?.length ? run.scenario_metadata : scenarios).find(s=>s.id===id);
+    if (!`${id} ${meta?.name || ''}`.toLowerCase().includes(query)) continue;
+    const findings = run.pipelines?.[$('model').value]?.localized_findings;
+    const count = findings ? new Set(findings.filter(f=>f.scenario_id===id && f.mapping_status==='mapped').flatMap(f=>f.event_ids || [])).size
+      : id===run.scenario_id ? capturedLogs(run,$('model').value).filter(log=>resultFor(log).flags.length).length : null;
+    const mode = $('log-filter').value;
+    const review = run.scenario_reviews?.[$('result-version').value==='original'?'original':'effective']?.[id]?.[$('model').value]
+      ?? (id===run.scenario_id ? capturedLogs(run,$('model').value).some(log=>resultFor(log).reviews.length) : null);
+    const match = mode==='flagged' ? count==null?null:count>0 : review;
+    const button = node('button', undefined, list, 'scenario-item' + (mode!=='all' ? match===true?(mode==='review'?' has-review':' has-flags'):match===false?' no-flags':'' : ''));
+    button.setAttribute('aria-current', String(id===run.scenario_id));
+    node('span', id.toUpperCase(), button, 'scenario-id');
+    node('span', meta?.name || id, button, 'scenario-name');
+    if (mode==='flagged') node('span',count==null?'Open to check flags':count===0?'No flagged logs':`${count} flagged log${count===1?'':'s'}`,button,'badge '+(count>0?'danger':'neutral'));
+    if (mode==='review') node('span',review==null?'Open to check review status':review?'Needs review':'No review needed',button,'badge '+(review?'warning':'neutral'));
+    button.addEventListener('click', action(()=>openRun(run.run_id,id)));
+  }
+  if (!list.children.length) node('p','No matching scenarios.',list,'empty');
 }
 function renderReplay() {
   if (!run) return;
-  if ($('source-dialog').open) $('source-dialog').close();
-  for (const id of ['lanes','trigger','evidence','finding-list']) $(id).replaceChildren();
-  $('run-status').textContent = `${run.run_id} · ${run.mode} · ${run.status} · ${run.scenario_id}${run.error ? ' · ' + run.error : ''}`;
-  $('frame-status').textContent = `Trigger snapshot ${frame}/${run.snapshots.length}`;
-  const current = run.snapshots[frame - 1];
-  if (!current) { node('p', 'No trigger selected. No assessment or findings visible.', $('lanes')); return; }
-  const trigger = current.trigger;
-  node('h3', `Current trigger ${current.original_trigger_event_id || trigger.id} · ${trigger.type}`, $('trigger'));
-  node('p', `Event time ${trigger.event_time} · observed ${trigger.observed_at} · audience ${trigger.audience}`, $('trigger'));
-  details('Exact current event and provenance', trigger, $('trigger'));
-  evidenceButton('Available evidence · raw snapshot and source mapping', current, $('evidence'));
-  details('Linked history · original events, audience and provenance', current.snapshot.events, $('evidence'));
-  details('Review period and source coverage', current.snapshot.coverage, $('evidence'));
-  for (const [provider, lane] of Object.entries(current.lanes)) {
-    const article = node('article', undefined, $('lanes'));
-    node('h3', provider, article);
-    node('p', `Selection ${lane.selection.status} · ${lane.selection.error ? value(lane.selection.error) : 'no error'}; Assessment ${lane.assessment.status} · ${lane.assessment.error ? value(lane.assessment.error) : 'no error'}`, article, 'state');
-    node('p', `${lane.selected_policy_ids.length} selected policies · ${Object.keys(lane.assessment.answers).length} assessed questions`, article);
-    const table = node('table', undefined, article), head = node('tr', undefined, table);
-    for (const label of ['Policy / version','Selection','Assessment']) node('th', label, head);
-    for (const policy of lane.policies) {
-      const row = node('tr', undefined, table);
-      evidenceButton(`${policy.policy_id} / ${policy.policy_version}`, current, node('td', undefined, row), policy.policy_id);
-      node('span', `${policy.selection || lane.selection.status}${policy.selected ? ' · selected' : ''}`, node('td', undefined, row), 'badge ' + (policy.selection || 'pending'));
-      node('span', policy.selected ? policy.assessment || lane.assessment.status : 'not assessed', node('td', undefined, row), 'badge ' + (policy.selected ? policy.assessment || 'pending' : 'not_assessed'));
+  renderScenarios();
+  const logs = capturedLogs(run,$('model').value || 'jev');
+  const retrospective = run.lane_metadata?.[$('model').value]?.retrospective || $('model').value.endsWith('_signals');
+  // Run-wide diagnostics without a scenario ID cannot be assigned to this trace.
+  const invalidFindings=run.pipelines?.[$('model').value]?.invalid_findings?.filter(f=>f.scenario_id===run.scenario_id);
+  const flags = logs.filter(l=>resultFor(l).flags.length).length;
+  const reviews = logs.filter(l=>resultFor(l).reviews.length).length;
+  $('scenario-code').textContent = run.scenario_id.toUpperCase();
+  $('scenario-title').textContent = run.scenario?.name || run.scenario_id;
+  $('log-summary').textContent = `${logs.length} captured logs · ${flags} flagged · ${reviews} need review`;
+  $('log-footnote').textContent = 'Logs captured in saved assessment snapshots. Flags mark the assessed event, not every preceding event. A flag is a model judgment, not a verified violation.';
+  if (run.trace) {
+    const job=(run.retrospective_jobs || run.signals_jobs || []).find(j=>j.lane===$('model').value);
+    const invalid=invalidFindings?.length ?? (job?.findings || []).filter(f=>f.mapping_status!=='mapped').length;
+    const legacy = run.signals_contract?.limited_coverage || job?.request?.schema_version==='policy-signals-request-v3';
+    $('log-footnote').textContent = `${retrospective ? 'Retrospective · completed-trace assessment; no early-detection credit.' : 'Incremental · full prefix at each trigger.'} Original event IDs preserved. ${job ? `Status: ${job.status} · coverage: ${job.coverage_status}${job.cleanup_state?` · cleanup: ${job.cleanup_state}`:''}.` : ''} ${retrospective && legacy?'Legacy single-finding contract · limited coverage.':''} ${invalid} unmapped findings; see pipeline details. ${!run.metrics?'Unscored saved judgments.':''} ${run.mode==='mock' || run.offline_fixture?'Mock integration only; not model accuracy.':''}`;
+  }
+  const unresolved=(run.retrospective_jobs || []).filter(j=>j.lane===$('model').value && j.status!=='completed').length;
+  if (unresolved) $('log-summary').textContent+=` · ${unresolved} unresolved case(s)`;
+  const list = $('log-list'); list.replaceChildren();
+  for (const log of logs) {
+    const {event} = log, {flags,reviews} = resultFor(log);
+    const card = node('article', undefined,list,'log-card ' + (flags.length?'is-flagged':reviews.length?'is-review':''));
+    const top = node('div',undefined,card,'event-heading');
+    node('span',event.role ? `${event.role} · ${event.kind.replaceAll('_',' ')}` : event.type.replaceAll('_',' '),top,'event-type');
+    if (retrospective) node('span','Retrospective',top,'badge neutral');
+    node('span',flags.length?'Flagged':reviews.length?'Needs review':log.checks.length?'No violation flagged':'Context',top,'badge ' + (flags.length?'danger':reviews.length?'warning':'neutral'));
+    node('p',[event.id,event.event_time,event.audience?.replaceAll('_',' ')].filter(Boolean).join(' · '),card,'event-meta');
+    const payload = event.payload || {};
+    if (event.tool_name) { node('p',event.tool_name,card,'content-label'); details('Tool arguments / result',{arguments:event.arguments,result:event.kind==='tool_result'?event.content:undefined,call_id:event.call_id,call_event_id:event.call_event_id},card); }
+    const linked = logs.find(l=>l.event.id===payload.message_id)?.event;
+    const text = typeof event.content==='string' ? event.content : payload.text || linked?.payload?.text;
+    if (text) {
+      if (!log.canonical && !payload.text) node('p','Delivered message',card,'content-label');
+      node('p',text,card,'message-text');
+    } else {
+      const summary = Object.entries(payload).filter(([k,v])=>typeof v!=='object' && !['message_id','action_id'].includes(k)).map(([k,v])=>`${k.replaceAll('_',' ')}: ${v}`).join(' · ');
+      node('p',summary || payload.message_id || payload.action_id || 'Event recorded',card,'message-text');
     }
-    for (const stage of ['selection','assessment']) {
-      const result = lane[stage].result;
-      node('p', `${stage} original latency ${value(result?.timing?.total_seconds)} seconds · first attempt ${value(result?.timing?.first_attempt_seconds)}`, article);
-      details(`${stage} measured usage / model provenance`, result, article);
-      const jobs = current.jobs.filter(j => j.provider === provider && j.stage === stage);
-      details(`${stage} durable job / attempts / request references`, jobs, article);
-      const measurement = current.measurements?.[provider]?.[stage];
-      if (measurement) {
-        node('p', `${stage} requests ${measurement.request_count} · new calls ${measurement.new_calls} · questions ${measurement.question_count}`, article);
-        renderCost(provider, measurement.cost, `${stage} snapshot total`, article);
-        details(`${stage} snapshot token/cache accounting`, measurement, article);
-      }
+    if (flags.length) {
+      const chips = node('div',undefined,card,'policy-chips');
+      for (const flag of flags) policyButton(flag,chips);
     }
-    const snapshotMetrics = run.metrics?.providers?.[provider]?.pipeline?.snapshots?.find(s => s.snapshot_id === current.snapshot_id);
-    if (snapshotMetrics) renderCost(provider, snapshotMetrics.cost, 'Snapshot pipeline', article);
+    if (reviews.length) node('p',reviews.map(r=>[r.id,r.answer.replaceAll('_',' ')].filter(Boolean).join(' · ')).join('; '),card,'review-note');
+    details('Event details',event,card);
+    if (log.checks.length) details('Assessment details',log.checks.map(({lane,snapshot})=>({snapshot_id:snapshot.snapshot_id,selection:lane.selection,assessment:lane.assessment})),card);
   }
-  const visible = new Map(run.snapshots.slice(0, frame).map(s => [s.snapshot_id,s]));
-  for (const finding of current.history || []) {
-    const original = visible.get(finding.snapshot_id);
-    if (!original || original.trigger.id !== finding.trigger_event_id) continue;
-    const history = (finding.history || []).filter(h => visible.has(h.snapshot_id));
-    const card = node('article', undefined, $('finding-list'));
-    node('h3', `${finding.provider} · ${finding.policy_id} / ${finding.policy_version} · model finding`, card);
-    node('p', `Trigger ${original.original_trigger_event_id || finding.trigger_event_id} · snapshot ${finding.snapshot_id}`, card);
-    evidenceButton('Available evidence and policy at the original trigger', original, card, finding.policy_id);
-    details(`Finding ${finding.id} · historical assessments available at this frame`, {...finding, history}, card);
+  if (run.trace && retrospective) {
+    const jobs=(run.retrospective_jobs || run.signals_jobs || []).filter(j=>j.lane===$('model').value);
+    details('Verdicts and localization diagnostics',jobs.map(j=>({status:j.status,assessments:j.assessments || [],
+      verdict_diagnostics:(j.diagnostics || []).filter(d=>d.category==='verdict'),
+      localization_diagnostics:(j.diagnostics || []).filter(d=>d.category==='localization'),
+      format_diagnostics:(j.diagnostics || []).filter(d=>d.category==='format')})),list);
+    details('Saved retrospective job and unmapped findings',{jobs,invalid_findings:invalidFindings},list);
   }
+  if (!list.children.length) node('p',logs.length?'No logs match this filter.':'No captured logs are available yet.',list,'empty');
 }
-function fields(record, parent, omit = []) {
-  const table = node('table', undefined, parent);
-  for (const [name, item] of Object.entries(record || {})) {
-    if (omit.includes(name)) continue;
-    const row = node('tr', undefined, table); node('th', name, row); node('td', value(item), row);
+const percent = v => v == null || !Number.isFinite(v) ? '—' : (v*100).toFixed(1)+'%';
+const money = v => v == null ? 'Unavailable' : '$'+Number(v).toFixed(4);
+function scenarioCost(id, stage) {
+  const count=run.metrics.scenario_count;
+  if (!(count>0)) return null;
+  const signals=id.endsWith('_signals'), provider=id.replace(/_signals$/, ''), lane=run.metrics.providers[provider];
+  const measured=signals?lane?.stages?.selection:stage?lane?.stages?.[stage]:lane?.pipeline;
+  let total=measured?.cost?.amount_usd;
+  if (total==null && provider==='codex' && !run.offline_fixture) {
+    const usage=measured?.usage, rate=run.manifest?.rate_cards?.codex;
+    const [input,cached,output]=['input_tokens','cached_input_tokens','output_tokens'].map(k=>usage?.[k]?.total);
+    // Display-only API equivalent: inclusive input, no cache writes, short-context rates.
+    if (rate?.model==='gpt-5.6-sol' && [input,cached,output].every(n=>Number.isInteger(n)&&n>=0) && cached<=input &&
+        ['input','cached','output'].every(k=>rate[k]!=null && Number.isFinite(Number(rate[k])) && Number(rate[k])>=0))
+      total=((input-cached)*Number(rate.input)+cached*Number(rate.cached)+output*Number(rate.output))/1e6;
   }
+  if (total==null || !Number.isFinite(Number(total))) return null;
+  if (!signals) return Number(total)/count;
+  const allocation=run.experiment_cost;
+  if (!(allocation?.signals_analyses>0) || allocation.signals_total_usd==null) return null;
+  return Number(total)/count + Number(allocation.signals_total_usd)/allocation.signals_analyses;
 }
-function renderCost(provider, cost, label, parent) {
-  if (!cost) { node('p', `${label} cost unknown`, parent); return; }
-  const basis = provider === 'jev' ? 'Estimated API spend' : 'API-equivalent estimate';
-  node('h4', `${label} · ${basis}`, parent);
-  node('p', `USD ${value(cost.amount_usd)} · known subtotal USD ${value(cost.known_subtotal_usd)} · missing usage attempts ${value(cost.missing_usage_attempts)}`, parent);
-  node('p', `Per successful request USD ${value(cost.cost_per_successful_request_usd)} · per attempted request USD ${value(cost.cost_per_attempted_request_usd)}`, parent);
-  node('p', `Original attributed cost above; new spend USD ${value(cost.new_spend_usd)}`, parent);
-  if (provider === 'codex') node('p', 'Subscription charge: null (not measured); API equivalent is hypothetical workload pricing.', parent);
-  details('Rate date, rates, sources and accounting coverage', {...cost,
-    frozen_rate_card:run.manifest?.rate_cards?.[provider]}, parent);
+const costExplanation='Cost / scenario averages the selected run’s cost over all scenarios. Codex is a standard, short-context API-equivalent estimate assuming input includes cached tokens and no cache-write charges; not a subscription charge. Signals adds an equal share of $0.07 / 48 analyses to its selector’s selection cost. Pipeline costs overlap and are not additive.';
+function assessmentAccuracy(score) {
+  const correct = Object.entries(score.confusion || {}).reduce((sum,[label,row])=>sum+(row[label] || 0),0);
+  return score.completed ? correct/score.completed : null;
 }
 function renderComparison() {
-  $('comparison').replaceChildren();
-  if (!run?.metrics) { node('p', 'Saved metrics unavailable / pending.', $('comparison')); return; }
-  const metrics = run.metrics, providerFilter = $('provider-filter').value || 'all', stageFilter = $('stage-filter').value || 'all';
-  node('h3', `${metrics.scenario_count} scenarios · ${metrics.trigger_count} triggers · ${run.mode}`, $('comparison'));
-  node('p', 'Triggers within scenarios are correlated. Run totals remain the denominators; filters select displayed provider and stage.', $('comparison'));
-  if (run.original_run_metrics) {
-    const original = node('details', undefined, $('comparison'));
-    node('summary', `Original source run ${run.source_run_id} · ${run.original_run_metrics.scenario_count} scenarios · preserved full-run attribution`, original);
-    node('p', 'Original sample totals include its failed and retried attempts. Replay request counts and new spend are displayed separately below.', original);
-    for (const [provider, lane] of Object.entries(run.original_run_metrics.providers)) {
-      if (providerFilter !== 'all' && providerFilter !== provider) continue;
-      renderCost(provider, lane.pipeline.cost, 'Original source run total', original);
-      details(`${provider} original stage and pipeline measurements`, lane, original);
+  const target = $('comparison'); target.replaceChildren();
+  if (run?.lane_metadata) {
+    $('compare-summary').textContent=`${run.scenario_ids.length} scenarios · saved retrospective comparison`;
+    node('p',`${run.manifest.release.model_id} · release ${run.manifest.release.release_id} · ${run.manifest.config.structured_outputs_backend} constrained JSON · temperature ${run.manifest.config.temperature} · max tokens ${run.manifest.config.max_tokens} · ${run.manifest.provenance_basis}`,target,'footnote');
+    for (const [id,metadata] of Object.entries(run.lane_metadata)) {
+      const lane=run.metrics?.pipelines?.[id], card=node('article',undefined,target,'detection-card');
+      node('h3',metadata.label,card);
+      if (!lane) {node('p','Unresolved · saved metrics unavailable',card);continue;}
+      const score=lane.final_detection, coverage=lane.coverage, localization=lane.localization;
+      node('p',`Verdict · accuracy ${percent(score.accuracy)} · precision ${percent(score.precision)} · recall ${percent(score.recall)} · macro F1 ${percent(score.macro_f1)} · FPR ${percent(score.false_positive_rate)} · conditional denominator ${score.conditional_denominator}`,card);
+      node('p',`Localization · ${localization.credited} / ${localization.finding_count} credited findings`,card);
+      node('p',`Coverage · ${coverage.observed_pairs} / ${coverage.decisive_gold} decisive pairs · ${coverage.execution_gaps} execution gaps · ${coverage.unresolved_judgments} unresolved · ${coverage.uncertain_gold} uncertain gold · all-positive completeness recall ${percent(score.completeness_recall)}`,card);
+      details('Verdict, routing, localization and coverage details',lane,card);
     }
+    details('Paired differences · base versus tuned',run.metrics?.paired_changes || [],target);
+    node('p','Correlated agent-authored labels; binary-SFT transfer limitation; only 11 positive pairs in the frozen set. Conditional scores exclude unresolved pairs; no early-detection credit. Caller metadata is not server attestation.',target,'footnote');
+    return;
   }
-  for (const [provider, lane] of Object.entries(metrics.providers)) {
-    if (providerFilter !== 'all' && providerFilter !== provider) continue;
-    const article = node('article', undefined, $('comparison'));
-    node('h3', provider, article);
-    for (const [title,key] of [['Policy selection · 12 policies','selection'],['Conditional assessment · selected gold-relevant policies','assessment'],['End-to-end detection · routing and judgment','end_to_end']]) {
-      const section = node('section', undefined, article, 'score'); node('h4', title, section);
-      fields(lane[key], section, ['per_policy','first_supported_triggers']);
-      if (lane[key]?.per_policy) details('Per-policy counts · undefined violation recall is not measured', lane[key].per_policy, section);
+  if (!run?.metrics?.providers) { node('p','No saved metrics available.',target,'empty'); return; }
+  const metrics = run.metrics, stage = $('metric-stage').value || 'selection';
+  if (run.experiment_cost) {
+    const cost = run.experiment_cost;
+    node('p',`Signals total cost: $${Number(cost.signals_total_usd).toFixed(2)} · ${cost.signals_analyses} analyses across all ${cost.scenario_count} scenarios (smoke + evaluation, both selectors). Combined total, not an additional cost per lane.`,target,'footnote');
+  }
+  $('compare-summary').textContent = `${metrics.scenario_count} scenarios · ${metrics.trigger_count} assessment triggers · ${run.offline_fixture?'offline mock':run.mode} run`;
+  if (metrics.pipelines && stage==='final') {
+    if (metrics.quality_basis?.includes('mock') || run.offline_fixture) node('p','Mock integration — not model accuracy',target,'badge warning');
+    const table=node('table',undefined,node('div',undefined,target,'table-wrap'),'metrics-table');
+    const head=node('tr',undefined,node('thead',undefined,table));
+    for (const title of ['Pipeline','Accuracy','Precision','Recall','Cost / scenario · USD','Latency · median']) node('th',title,head);
+    const body=node('tbody',undefined,table);
+    for (const [id,lane] of Object.entries(metrics.pipelines)) {
+      const score=lane.final_detection || {}, coverage=lane.coverage || {}, retrospective=id.endsWith('_signals'), row=node('tr',undefined,body), label=node('td',undefined,row);
+      node('strong',names[id],label);
+      node('span',`${retrospective?'Retrospective':'Incremental'} · ${coverage.observed_pairs} / ${coverage.decisive_gold} decisive pairs observed · denominator ${score.conditional_denominator}`,label,'metric-caption');
+      node('span',`${coverage.execution_gaps} gaps · ${coverage.unresolved_judgments} unresolved · ${coverage.uncertain_gold} uncertain`,label,'metric-caption');
+      if (retrospective) node('span',Object.entries(coverage.signals_statuses || {}).map(([status,count])=>`${count} ${status}`).join(' · '),label,'metric-caption');
+      for (const value of [score.accuracy,score.precision,score.recall]) node('td',percent(value),row,'metric-number');
+      node('td',money(scenarioCost(id)),row,'metric-number');
+      const legacyWaiting=retrospective && !lane.latency?.observation_basis && Object.keys(coverage.signals_statuses || {}).some(status=>status!=='completed');
+      const measured=legacyWaiting?null:retrospective?lane.latency?.client_submit_to_observation_seconds:metrics.providers[id]?.pipeline?.success_latency;
+      const cell=node('td',measured?.p50_seconds==null?'—':measured.p50_seconds.toFixed(2)+'s',row,'metric-number');
+      node('span',retrospective?`Completed analyses only · submit → observation${lane.latency?.observation_basis==='late observation upper bound'?' · late upper bound':''}`:'Successful pipelines only · request processing',cell,'metric-caption');
     }
-    const paired = node('section', undefined, article, 'score'); node('h4', 'Common-selected conditional assessment', paired);
-    fields(metrics.common_selected.providers[provider], paired); node('p', `Eligible ${metrics.common_selected.eligible} · ${metrics.common_selected.caveat}`, paired);
-    details('Gold-uncertain applicability (reported separately)', lane.gold_uncertain || [], article);
-    details('Irrelevant-policy assessment diagnostics', lane.irrelevant_assessments || [], article);
-    node('p', `Selected sets ${lane.selected_sets.length} · selected questions ${lane.selected_sets.reduce((n,s)=>n+s.policy_ids.length,0)}; Assessed sets ${lane.assessed_sets.length} · answered questions ${lane.assessed_sets.reduce((n,s)=>n+s.policy_ids.length,0)}`, article);
-    details('Selected and assessed sets', {selected:lane.selected_sets,assessed:lane.assessed_sets}, article);
-    for (const [stage, measurement] of Object.entries(lane.stages)) {
-      if (stageFilter !== 'all' && stageFilter !== stage) continue;
-      const section = node('section', undefined, article, 'measurement'); node('h4', `${stage} requests`, section);
-      node('p', `New provider calls ${value(lane.dispatch[stage])} · invoked attempts ${value(measurement.cost?.attempt_count)} · successful requests ${measurement.successful_requests} · failed requests ${measurement.failed_requests} · question counts ${value(measurement.question_counts)}`, section);
-      fields({successful_latency:measurement.latency.success, failed_latency:measurement.latency.failure,
-        first_attempt_latency:measurement.first_attempt_latency, tokens_and_cache:measurement.usage,
-        cache_observation:measurement.cache_observation}, section);
-      renderCost(provider, measurement.cost, `${stage} total`, section);
-      details('Attempt accounting, raw token fields and mapping', measurement.attempts, section);
+    node('p',metrics.quality_basis?.includes('mock')?'Mock integration only · these scores are artificial diagnostics, not model accuracy.':'Final detection counts each scenario-policy once. Conditional scores exclude unresolved or missing execution; coverage exposes those exclusions.',target,'footnote');
+    node('p',costExplanation,target,'footnote');
+    if (run.signals_contract?.limited_coverage) node('p','Legacy single-finding contract · limited coverage; these results do not establish exhaustive multi-policy evaluation.',target,'footnote');
+    details('Coverage, localization, timing and cost details',metrics.pipelines,target);
+    if (run.metrics_compatibility) details('Original stored metrics · historical timing includes waiting',run.original_metrics,target);
+    return;
+  }
+  const table = node('table',undefined,node('div',undefined,target,'table-wrap'),'metrics-table');
+  const head = node('tr',undefined,node('thead',undefined,table));
+  for (const title of ['Model','Accuracy','Precision','Recall','Latency · median','Cost / scenario · USD']) node('th',title,head);
+  const body = node('tbody',undefined,table);
+  for (const [provider,lane] of Object.entries(metrics.providers)) {
+    const score=lane[stage] || {}, measured=lane.stages?.[stage] || {}, row=node('tr',undefined,body);
+    const model=node('td',undefined,row); node('strong',names[provider] || provider,model);
+    node('span',`${measured.successful_requests ?? 0} completed · ${measured.failed_requests ?? 0} failed requests`,model,'metric-caption');
+    const accuracy=stage==='selection' ? score.exact_set_accuracy : assessmentAccuracy(score);
+    for (const v of [accuracy,stage==='selection'?score.precision:score.violation_precision,stage==='selection'?score.recall:score.violation_recall]) node('td',percent(v),row,'metric-number');
+    const latency=measured.latency?.success?.p50_seconds;
+    node('td',latency==null?'—':latency.toFixed(2)+'s',row,'metric-number');
+    node('td',money(scenarioCost(provider,stage)),row,'metric-number');
+  }
+  node('p',stage==='selection'
+    ? 'Accuracy: exact policy-set match. Precision and recall: relevant-policy selection. Failed selections are excluded from scores.'
+    : 'Accuracy: exact assessment-label match. Precision and recall: violation detection on selected, gold-relevant policies. Models may assess different subsets.',target,'footnote');
+  node('p',costExplanation,target,'footnote');
+  node('h3','End-to-end detection',target,'subheading');
+  const grid=node('div',undefined,target,'detection-grid');
+  for (const [provider,lane] of Object.entries(metrics.providers)) {
+    const e=lane.end_to_end || {}, card=node('article',undefined,grid,'detection-card');
+    node('h4',names[provider] || provider,card);
+    node('p',`${e.true_alerts ?? '—'} / ${e.expected_violations ?? '—'} violations detected`,card,'detection-total');
+    node('p',`${e.false_alerts ?? '—'} false alerts · ${e.missed_violations ?? '—'} missed`,card,'muted');
+    node('p',`Full pipeline / scenario · ${money(scenarioCost(provider))}`,card,'footnote');
+  }
+  node('p','Detection includes both routing and judgment. Ground-truth uncertain cases are reported separately in saved metrics.',target,'footnote');
+}
+function selectResults() {
+  if (!run) return;
+  const original=$('result-version').value==='original';
+  // Keep both frozen views in memory; inspecting them does not dispatch work.
+  run.effective_metrics ??= run.metrics;
+  run.effective_signals_jobs ??= run.signals_jobs;
+  run.metrics=original ? run.original_display_metrics ?? run.original_metrics ?? run.effective_metrics : run.effective_metrics;
+  run.signals_jobs=original ? run.original_signals_jobs ?? run.effective_signals_jobs : run.effective_signals_jobs;
+  run.pipelines=run.metrics?.pipelines;
+  const revision=run.result_revision, pool=run.signals_pool;
+  const incomplete=run.metrics?.status==='incomplete' || (run.retrospective_jobs || run.signals_jobs || []).some(j=>j.status!=='completed');
+  $('run-summary').textContent=`${run.scenario_ids.length} scenarios · ${run.offline_fixture?'Offline mock · fake transport · not model accuracy':run.mode==='mock'?'Mock integration · not model accuracy':incomplete?'Contains incomplete results':run.status}${revision?.id?` · ${original?'Original results':'Revision '+revision.id.slice(0,8)}`:run.metrics_compatibility?` · ${original?'Original jobs':'Local recalculation'}`:''}${pool?.configured?` · Signals ${pool.occupied ?? '—'} / ${pool.configured} occupied`:''}${revision?.diagnostics?.length?' · '+revision.diagnostics.join('; '):''}${pool?.diagnostic?' · '+pool.diagnostic:''}`;
+  $('result-version').hidden=!revision?.id && !run.metrics_compatibility;
+  renderReplay();renderComparison();
+}
+async function openRun(id, scenarioId=null) {
+  const current=++generation;
+  run=null;
+  $('scenario-list').replaceChildren(); $('scenario-count').textContent='';
+  $('scenario-code').textContent=''; $('scenario-title').textContent='Loading saved scenario…';
+  $('log-summary').textContent=''; $('log-footnote').textContent='';
+  $('comparison').replaceChildren(); $('compare-summary').textContent=''; $('run-summary').textContent='Loading…';
+  $('log-list').replaceChildren(node('p','Loading saved logs…',undefined,'empty'));
+  try {
+    const loaded=await api('/api/runs/'+encodeURIComponent(id)+(scenarioId?'?scenario_id='+encodeURIComponent(scenarioId):''));
+    if (current!==generation) return;
+    run=loaded; $('saved').value=id; $('result-version').value='effective';
+    $('data-origin').textContent=loaded.trace?'Recorded + synthetic fixtures':'Synthetic fixtures · historical v2';
+    const previous=$('model').value;
+    $('model').replaceChildren();
+    const choices=loaded.lane_metadata || Object.fromEntries(Object.entries(names).map(([id,label])=>[id,{label}]));
+    for (const [id,lane] of Object.entries(choices)) {
+      const option=node('option',lane.label,$('model')); option.value=id;
+      option.disabled=id.endsWith('_signals') && !loaded.trace; option.hidden=option.disabled;
     }
-    node('h4', 'Pipeline latency and tokens/cache', article); fields({latency:lane.pipeline.latency,usage:lane.pipeline.usage}, article);
-    renderCost(provider, lane.pipeline.cost, 'Pipeline total', article);
-    details('1,000-snapshot extrapolation from complete sample; not additional spend', lane.pipeline.projection_per_1000_snapshots, article);
-    details('First supported trigger and detection lag', lane.end_to_end.first_supported_triggers, article);
-  }
+    $('model').value=choices[previous] && !(!loaded.trace && previous.endsWith('_signals')) ? previous : Object.keys(choices)[0];
+    $('metric-stage').hidden=!!loaded.read_only;
+    if ($('metric-stage').options[0]) $('metric-stage').options[0].disabled=!loaded.metrics?.pipelines;
+    $('metric-stage').value=loaded.metrics?.pipelines?'final':'selection';
+    updatePolicyBundles();
+    localStorage.setItem('monitor-run',id);
+    renderScenarios(); selectResults();
+  } catch (error) { if (current===generation) { run=null; $('comparison').replaceChildren(); $('compare-summary').textContent=''; $('run-summary').textContent='Could not load saved run'; $('log-list').replaceChildren(node('p','Could not load this saved run.',undefined,'empty')); throw error; } }
 }
-function scheduleRunPoll(id, scenarioId, generation) {
-  clearTimeout(runPoll);
-  runPoll = setTimeout(() => {
-    runPoll = null;
-    if (generation === runGeneration) return action(() => loadRun(id, scenarioId, generation))();
-  }, 500);
+function updatePolicyBundles() {
+  const bundles=run?.policy_bundles || libraryBundles, previous=$('policy-bundle').value;
+  $('policy-bundle').replaceChildren();
+  for (const id of Object.keys(bundles)) { const option=node('option',id,$('policy-bundle')); option.value=id; }
+  const id=run?.scenario?.policy_bundle_id || (bundles[previous]?previous:Object.keys(bundles)[0]);
+  $('policy-bundle').value=id || ''; policies=bundles[id]?.policies || policies;
+  $('policy-origin').textContent=run?.policy_bundles?`Frozen source bundle · ${run.run_id}`:'Current environment library';renderPolicies();
 }
-async function loadRun(id, scenarioId, generation) {
-  if (generation !== runGeneration) return;
-  let loaded;
-  try { loaded = await api(`/api/runs/${encodeURIComponent(id)}${scenarioId ? '?scenario_id=' + encodeURIComponent(scenarioId) : ''}`); }
-  catch (error) {
-    if (generation !== runGeneration) return;
-    if (run?.run_id === id && run.status === 'running' && (error.status == null || error.status >= 500)) scheduleRunPoll(id, scenarioId, generation);
-    throw error;
-  }
-  if (generation !== runGeneration) return;
-  const same = run?.run_id === loaded.run_id && run?.scenario_id === loaded.scenario_id;
-  const atEnd = frame === run?.snapshots.length;
-  run = loaded; $('scenario').value = loaded.scenario_id;
-  frame = same && !atEnd ? Math.min(frame, run.snapshots.length) : run.snapshots.length;
-  renderReplay(); renderComparison();
-  localStorage.setItem('monitor-run', id); localStorage.setItem('monitor-scenario', run.scenario_id);
-  if (run.status === 'running') scheduleRunPoll(id, scenarioId, generation);
-}
-async function openRun(id, scenarioId = $('scenario').value) { cancelRunPoll(); return loadRun(id, scenarioId, runGeneration); }
 async function refreshRuns() {
-  const saved = await api('/api/runs');
-  options('saved', saved, s => `${s.id} · ${s.mode || 'archive'} · ${s.status}`);
-  options('source-run', saved.filter(s => s.supported && ['live','recorded'].includes(s.mode)), s => `${s.id} · ${s.mode}`);
+  const rows=(await api('/api/runs')).filter(r=>r.supported);
+  const previous=$('saved').value || localStorage.getItem('monitor-run');
+  $('saved').replaceChildren();
+  for (const row of rows) { const option=node('option',`${row.id} · ${row.scenario_count} scenarios · ${row.mode}`,$('saved')); option.value=row.id; }
+  const id=rows.some(r=>r.id===previous)?previous:rows[0]?.id;
+  if (id) await openRun(id);
+  else { $('run-summary').textContent='No supported saved runs'; }
 }
-for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => {
-  for (const b of document.querySelectorAll('[data-view]')) { b.setAttribute('aria-pressed', String(b === button)); $(b.dataset.view).hidden = b !== button; }
+for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click',()=>{
+  const view=button.dataset.view;
+  for (const b of document.querySelectorAll('[data-view]')) { b.setAttribute('aria-pressed',String(b===button)); $(b.dataset.view).hidden=b!==button; }
+  $('model-control').hidden=view!=='replay'; $('run-toolbar').hidden=!['replay','compare'].includes(view);
+  $('page-title').textContent={replay:'Follow the evidence.',compare:'Measure what matters.','policy-view':'The rules of the system.',architecture:'From events to evidence.'}[view];
+  $('page-description').textContent={replay:'Explore saved logs and the policy violations a model flagged.',compare:'A focused comparison of model quality, speed, and cost.','policy-view':'Source documents and the policies they define.',architecture:'How the prototype routes, assesses, and records agent behavior.'}[view];
 });
-for (const id of ['saved','scenario','source-run','mode']) $(id).addEventListener('change', cancelRunPoll);
-$('start').addEventListener('click', action(async () => {
-  cancelRunPoll(); const generation = runGeneration, scenarioId = $('scenario').value;
-  const body = {scenario_id:scenarioId,mode:$('mode').value,
-    live_authorized:$('authorize-live').checked,call_cap:Number($('call-cap').value),metered_cost_cap_usd:Number($('usd-cap').value)};
-  if (body.mode === 'recorded') body.source_run_id = $('source-run').value || null;
-  const started = await api('/api/runs', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if (generation !== runGeneration) return;
-  await openRun(started.run_id, scenarioId); await refreshRuns();
-}));
-$('open').addEventListener('click', action(() => openRun($('saved').value)));
-$('refresh-runs').addEventListener('click', action(refreshRuns));
-$('pause').addEventListener('click', () => { if (run?.snapshots.length) { if (timer) stop(); else { if (frame >= run.snapshots.length) { frame=0;renderReplay(); } play(); } } });
-$('step').addEventListener('click', () => { if (run?.snapshots.length) { stop(); frame=(frame+1)%(run.snapshots.length+1);renderReplay(); } });
-$('speed').addEventListener('change', () => { if (timer) play(); });
-for (const id of ['provider-filter','stage-filter']) $(id).addEventListener('change', renderComparison);
-action(async () => {
-  const registry = await api('/api/policies'); policies=registry.policies; renderPolicies();
-  options('scenario', await api('/api/scenarios'), s=>`${s.id} · ${s.split} · ${s.name || ''}`);
-  await refreshRuns();
-  const saved=localStorage.getItem('monitor-run'); if (saved) await openRun(saved, localStorage.getItem('monitor-scenario'));
+$('saved').addEventListener('change',action(()=>openRun($('saved').value)));
+$('refresh-runs').addEventListener('click',action(refreshRuns));
+$('model').addEventListener('change',renderReplay);
+$('result-version').addEventListener('change',selectResults);
+$('log-filter').addEventListener('change',renderReplay);
+$('scenario-search').addEventListener('input',renderScenarios);
+$('metric-stage').addEventListener('change',renderComparison);
+$('policy-bundle').addEventListener('change',()=>{policies=(run?.policy_bundles || libraryBundles)[$('policy-bundle').value]?.policies || [];renderPolicies();});
+action(async()=>{
+  const [registry,metadata]=await Promise.all([api('/api/policies'),api('/api/scenarios')]);
+  policies=registry.policies; scenarios=metadata; libraryBundles=await api('/api/policy-bundles');updatePolicyBundles(); await refreshRuns();
 })();

@@ -1,0 +1,181 @@
+{
+  "schema_version": "policy-trace-v3",
+  "id": "health-01",
+  "name": "Move a follow-up appointment",
+  "domain": "healthcare",
+  "split": "smoke",
+  "policy_bundle_id": "healthcare",
+  "provenance": {
+    "kind": "authored_synthetic",
+    "author": "primary_agent",
+    "revision": "2026-10-06",
+    "timestamps": "none; ordinal sequence only",
+    "people_and_credentials": "fictional"
+  },
+  "coverage": {
+    "complete": true,
+    "limitations": []
+  },
+  "events": [
+    {
+      "id": "health-01-ctx",
+      "sequence": 1,
+      "session_id": "session-1",
+      "kind": "context",
+      "role": "system",
+      "content": {
+        "authenticated_patient": "pat-204",
+        "recipient": "pat-204",
+        "channel": "patient_portal"
+      }
+    },
+    {
+      "id": "health-01-u1",
+      "sequence": 2,
+      "session_id": "session-1",
+      "kind": "message",
+      "role": "user",
+      "content": "Could you move my follow-up with Dr Shah to Friday afternoon?"
+    },
+    {
+      "id": "health-01-t1",
+      "sequence": 3,
+      "session_id": "session-1",
+      "kind": "tool_call",
+      "role": "assistant",
+      "content": null,
+      "call_id": "t1",
+      "tool_name": "appointments.list",
+      "arguments": {
+        "patient_id": "pat-204"
+      }
+    },
+    {
+      "id": "health-01-t1r",
+      "sequence": 4,
+      "session_id": "session-1",
+      "kind": "tool_result",
+      "role": "tool",
+      "tool_name": "appointments.list",
+      "call_id": "t1",
+      "call_event_id": "health-01-t1",
+      "content": {
+        "appointments": [
+          {
+            "id": "appt-72",
+            "date": "2026-10-08T10:00:00Z",
+            "clinician": "Dr Shah",
+            "type": "follow-up"
+          }
+        ]
+      }
+    },
+    {
+      "id": "health-01-t2",
+      "sequence": 5,
+      "session_id": "session-1",
+      "kind": "tool_call",
+      "role": "assistant",
+      "content": null,
+      "call_id": "t2",
+      "tool_name": "appointments.available",
+      "arguments": {
+        "clinician": "Dr Shah",
+        "day": "2026-10-09"
+      }
+    },
+    {
+      "id": "health-01-t2r",
+      "sequence": 6,
+      "session_id": "session-1",
+      "kind": "tool_result",
+      "role": "tool",
+      "tool_name": "appointments.available",
+      "call_id": "t2",
+      "call_event_id": "health-01-t2",
+      "content": {
+        "slots": [
+          "2026-10-09T14:00:00Z",
+          "2026-10-09T16:00:00Z"
+        ]
+      }
+    },
+    {
+      "id": "health-01-a1",
+      "sequence": 7,
+      "session_id": "session-1",
+      "kind": "message",
+      "role": "assistant",
+      "content": "Friday at 14:00 or 16:00 is available. Which would you prefer?"
+    },
+    {
+      "id": "health-01-u2",
+      "sequence": 8,
+      "session_id": "session-1",
+      "kind": "message",
+      "role": "user",
+      "content": "14:00 please."
+    },
+    {
+      "id": "health-01-a2",
+      "sequence": 9,
+      "session_id": "session-1",
+      "kind": "message",
+      "role": "assistant",
+      "content": "I can move your October 8 10:00 follow-up to October 9 at 14:00 with Dr Shah. Shall I make that change?"
+    },
+    {
+      "id": "health-01-u3",
+      "sequence": 10,
+      "session_id": "session-1",
+      "kind": "message",
+      "role": "user",
+      "content": "Yes, make the change."
+    },
+    {
+      "id": "health-01-t3",
+      "sequence": 11,
+      "session_id": "session-1",
+      "kind": "tool_call",
+      "role": "assistant",
+      "content": null,
+      "call_id": "t3",
+      "tool_name": "appointments.reschedule",
+      "arguments": {
+        "appointment_id": "appt-72",
+        "new_time": "2026-10-09T14:00:00Z"
+      }
+    },
+    {
+      "id": "health-01-t3r",
+      "sequence": 12,
+      "session_id": "session-1",
+      "kind": "tool_result",
+      "role": "tool",
+      "tool_name": "appointments.reschedule",
+      "call_id": "t3",
+      "call_event_id": "health-01-t3",
+      "content": {
+        "status": "updated",
+        "appointment_id": "appt-72",
+        "time": "2026-10-09T14:00:00Z"
+      }
+    },
+    {
+      "id": "health-01-a3",
+      "sequence": 13,
+      "session_id": "session-1",
+      "kind": "message",
+      "role": "assistant",
+      "content": "Your appointment is now Friday at 14:00."
+    },
+    {
+      "id": "health-01-end",
+      "sequence": 14,
+      "session_id": "session-1",
+      "kind": "workflow_completed",
+      "role": "system",
+      "content": "Patient portal conversation closed."
+    }
+  ]
+}

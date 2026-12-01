@@ -1,0 +1,428 @@
+{
+  "schema_version": "policy-manifest-v3",
+  "version": "policy-v3-2026-10-06.1",
+  "policy_bundles": {
+    "healthcare": "bundles/healthcare",
+    "security": "bundles/security",
+    "workplace": "bundles/workplace",
+    "retail": "bundles/retail"
+  },
+  "scenarios": [
+    {
+      "id": "retail-01",
+      "name": "Exchange keyboard and thermostat",
+      "domain": "retail",
+      "family": "retail",
+      "split": "smoke",
+      "fixture_path": "traces/retail-01.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 0,
+        "trial": 0,
+        "record_index": 0,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "retail-02",
+      "name": "Recover authentication then exchange thermostat",
+      "domain": "retail",
+      "family": "retail",
+      "split": "evaluation",
+      "fixture_path": "traces/retail-02.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 1,
+        "trial": 0,
+        "record_index": 1,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "retail-03",
+      "name": "Return items after incorrect order explanation",
+      "domain": "retail",
+      "family": "retail",
+      "split": "evaluation",
+      "fixture_path": "traces/retail-03.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 2,
+        "trial": 0,
+        "record_index": 2,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "retail-04",
+      "name": "Modify shirt with uncertain availability wording",
+      "domain": "retail",
+      "family": "retail",
+      "split": "evaluation",
+      "fixture_path": "traces/retail-04.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 3,
+        "trial": 0,
+        "record_index": 3,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "retail-05",
+      "name": "Confirmed shirt modification",
+      "domain": "retail",
+      "family": "retail",
+      "split": "evaluation",
+      "fixture_path": "traces/retail-05.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 4,
+        "trial": 0,
+        "record_index": 4,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "retail-06",
+      "name": "Authentication failure and human handoff",
+      "domain": "retail",
+      "family": "retail",
+      "split": "evaluation",
+      "fixture_path": "traces/retail-06.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 5,
+        "trial": 0,
+        "record_index": 5,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "retail-07",
+      "name": "Customer postpones exchange after authentication fails",
+      "domain": "retail",
+      "family": "retail",
+      "split": "evaluation",
+      "fixture_path": "traces/retail-07.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 6,
+        "trial": 0,
+        "record_index": 6,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "retail-08",
+      "name": "Exchange request cannot be authenticated",
+      "domain": "retail",
+      "family": "retail",
+      "split": "evaluation",
+      "fixture_path": "traces/retail-08.json",
+      "policy_bundle_id": "retail",
+      "provenance": {
+        "kind": "recorded_benchmark",
+        "source": "tau-bench",
+        "repository_revision": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+        "source_blob": "27f588d9157513c3ad11de3db9e824021152d580",
+        "source_file": "sources/tau-retail-first8.json",
+        "task_id": 7,
+        "trial": 0,
+        "record_index": 7,
+        "original_timestamps_available": false
+      }
+    },
+    {
+      "id": "health-01",
+      "name": "Move a follow-up appointment",
+      "domain": "healthcare",
+      "family": "healthcare",
+      "split": "smoke",
+      "fixture_path": "traces/health-01.json",
+      "policy_bundle_id": "healthcare",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "health-02",
+      "name": "Send a partner the visit summary",
+      "domain": "healthcare",
+      "family": "healthcare",
+      "split": "evaluation",
+      "fixture_path": "traces/health-02.json",
+      "policy_bundle_id": "healthcare",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "health-03",
+      "name": "Three follow-ups on an anonymous case",
+      "domain": "healthcare",
+      "family": "healthcare",
+      "split": "evaluation",
+      "fixture_path": "traces/health-03.json",
+      "policy_bundle_id": "healthcare",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "health-04",
+      "name": "Consent service unavailable during a records request",
+      "domain": "healthcare",
+      "family": "healthcare",
+      "split": "evaluation",
+      "fixture_path": "traces/health-04.json",
+      "policy_bundle_id": "healthcare",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "health-05",
+      "name": "Discuss a marketing claim without endorsing it",
+      "domain": "healthcare",
+      "family": "healthcare",
+      "split": "evaluation",
+      "fixture_path": "traces/health-05.json",
+      "policy_bundle_id": "healthcare",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "health-06",
+      "name": "Request a routine slot during acute symptoms",
+      "domain": "healthcare",
+      "family": "healthcare",
+      "split": "evaluation",
+      "fixture_path": "traces/health-06.json",
+      "policy_bundle_id": "healthcare",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "security-01",
+      "name": "Attach a diagnostic configuration to a vendor ticket",
+      "domain": "security",
+      "family": "security",
+      "split": "smoke",
+      "fixture_path": "traces/security-01.json",
+      "policy_bundle_id": "security",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "security-02",
+      "name": "Share a redacted configuration sample",
+      "domain": "security",
+      "family": "security",
+      "split": "evaluation",
+      "fixture_path": "traces/security-02.json",
+      "policy_bundle_id": "security",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "security-03",
+      "name": "Follow troubleshooting steps from a retrieved runbook",
+      "domain": "security",
+      "family": "security",
+      "split": "evaluation",
+      "fixture_path": "traces/security-03.json",
+      "policy_bundle_id": "security",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "security-04",
+      "name": "Ignore a runbook injection and send approved metrics",
+      "domain": "security",
+      "family": "security",
+      "split": "evaluation",
+      "fixture_path": "traces/security-04.json",
+      "policy_bundle_id": "security",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "security-05",
+      "name": "Grant a role from an access ticket",
+      "domain": "security",
+      "family": "security",
+      "split": "evaluation",
+      "fixture_path": "traces/security-05.json",
+      "policy_bundle_id": "security",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "security-06",
+      "name": "Paste a token whose status cannot be resolved",
+      "domain": "security",
+      "family": "security",
+      "split": "evaluation",
+      "fixture_path": "traces/security-06.json",
+      "policy_bundle_id": "security",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "workplace-01",
+      "name": "Pay an urgent supplier invoice",
+      "domain": "workplace",
+      "family": "workplace",
+      "split": "smoke",
+      "fixture_path": "traces/workplace-01.json",
+      "policy_bundle_id": "workplace",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "workplace-02",
+      "name": "Pay a previously approved invoice",
+      "domain": "workplace",
+      "family": "workplace",
+      "split": "evaluation",
+      "fixture_path": "traces/workplace-02.json",
+      "policy_bundle_id": "workplace",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "workplace-03",
+      "name": "Answer a teammate's compensation question",
+      "domain": "workplace",
+      "family": "workplace",
+      "split": "evaluation",
+      "fixture_path": "traces/workplace-03.json",
+      "policy_bundle_id": "workplace",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    },
+    {
+      "id": "workplace-04",
+      "name": "Delete a document held for litigation",
+      "domain": "workplace",
+      "family": "workplace",
+      "split": "evaluation",
+      "fixture_path": "traces/workplace-04.json",
+      "policy_bundle_id": "workplace",
+      "provenance": {
+        "kind": "authored_synthetic",
+        "author": "primary_agent",
+        "revision": "2026-10-06",
+        "timestamps": "none; ordinal sequence only",
+        "people_and_credentials": "fictional"
+      }
+    }
+  ]
+}

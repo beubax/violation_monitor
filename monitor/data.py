@@ -29,6 +29,9 @@ def _identity(value, nullable=False):
 
 
 def validate_scenario(scenario: dict) -> None:
+    if isinstance(scenario, dict) and scenario.get("schema_version") == "policy-trace-v3":
+        validate_trace(scenario)
+        return
     if not isinstance(scenario, dict) or scenario.get("schema_version") != "policy-scenario-v2":
         raise ValueError("unsupported scenario format; use policy-scenario-v2")
     _validate_policy_scenario(scenario)
@@ -199,6 +202,8 @@ def _confirmation_source(item, by_id):
 
 def derive_triggers(scenario: dict) -> list[str]:
     """Replay actual confirmations and natural workflow completions, never benchmark flags."""
+    if scenario.get("schema_version") == "policy-trace-v3":
+        return derive_trace_triggers(scenario)
     validate_scenario(scenario)
     by_id = {e["id"]: e for e in scenario["events"]}
     confirmed, attempts, triggers = set(), [], []
@@ -246,6 +251,13 @@ def _snapshot_history(scenario, trigger_event_id):
 
 def source_map(scenario: dict, trigger_event_id: str) -> dict:
     """Artifact-only reverse aliases; callers save this separately from model input."""
+    if scenario.get("schema_version") == "policy-trace-v3":
+        trace = normalize_trace(scenario)
+        if trigger_event_id not in derive_trace_triggers(trace):
+            raise ValueError("snapshot requires a derived trigger")
+        cutoff = next(e["sequence"] for e in trace["events"] if e["id"] == trigger_event_id)
+        return {f"e{index:04d}": item["id"] for index, item in enumerate(trace["events"], 1)
+                if item["sequence"] <= cutoff}
     _, history, available = _snapshot_history(scenario, trigger_event_id)
     result = {}
     for index, item in enumerate(available, 1):
@@ -276,6 +288,8 @@ def _alias(key, value):
 
 def build_snapshot(scenario: dict, trigger_event_id: str, policies: dict) -> dict:
     """Build one immutable, self-contained packet with raw evidence and opaque source IDs."""
+    if scenario.get("schema_version") == "policy-trace-v3":
+        return build_trace_snapshot(scenario, trigger_event_id, policies)
     trigger, history, available = _snapshot_history(scenario, trigger_event_id)
     event_aliases = {item["id"]: f"e{index:04d}" for index, item in enumerate(available, 1)}
 
@@ -322,6 +336,145 @@ def build_snapshot(scenario: dict, trigger_event_id: str, policies: dict) -> dic
                 "coverage": {"review_period_start": scenario["review_period_start"], "coverage_end": trigger["observed_at"],
                              "sources": coverage, "limitations": copy.deepcopy(scenario["coverage_limitations"])},
                 "source_map_ref": "source-map-" + _digest(source_map(scenario, trigger_event_id))}
+    snapshot["hash"] = _digest(snapshot)
+    if len(canonical_json(snapshot).encode("utf-8")) > 48000:
+        raise ValueError("context_overflow: canonical snapshot exceeds 48,000 UTF-8 bytes")
+    return snapshot
+
+
+_TRACE_FIELDS = ("schema_version", "id", "name", "domain", "split", "provenance", "policy_bundle_id", "coverage")
+_TRACE_EVENT_FIELDS = ("id", "sequence", "kind", "role", "content", "event_time", "session_id",
+                       "call_id", "call_event_id", "tool_name", "arguments", "audience", "status",
+                       "is_error", "error", "provenance", "source_event_id")
+_TRACE_KINDS = {"message", "tool_call", "tool_result", "context", "workflow_completed"}
+
+
+def normalize_trace(scenario: dict) -> dict:
+    """Allowlist evidence fields and resolve source call IDs to unique occurrences.
+
+    Importers supply original content and source-position provenance; benchmark
+    tasks, rewards and expected actions are never copied from source envelopes.
+    """
+    if not isinstance(scenario, dict) or scenario.get("schema_version") != "policy-trace-v3":
+        raise ValueError("unsupported trace format; use policy-trace-v3")
+    if not isinstance(scenario.get("events"), list):
+        raise ValueError("trace events must be a list")
+    result = {key: copy.deepcopy(scenario[key]) for key in _TRACE_FIELDS if key in scenario}
+    events, calls, completed = [], {}, set()
+    for original in scenario["events"]:
+        if not isinstance(original, dict):
+            raise ValueError("trace event must be an object")
+        item = {key: copy.deepcopy(original[key]) for key in _TRACE_EVENT_FIELDS if key in original}
+        if not _identity(item.get("id")):
+            raise ValueError("event IDs must be unique and present")
+        if "call_event_id" in item and not _identity(item["call_event_id"]):
+            raise ValueError("call occurrence reference must be an identity")
+        if item.get("kind") == "tool_call":
+            calls[item.get("id")] = item
+        elif item.get("kind") == "tool_result":
+            if "call_event_id" not in item:
+                candidates = [call for key, call in calls.items() if key not in completed
+                              and _identity(item.get("call_id")) and call.get("call_id") == item["call_id"]
+                              and call.get("session_id") == item.get("session_id")
+                              and (item.get("tool_name") is None or call.get("tool_name") == item["tool_name"])]
+                if not candidates:
+                    raise ValueError("tool result requires a preceding call occurrence")
+                if len(candidates) != 1:
+                    raise ValueError("ambiguous tool result requires explicit call_event_id")
+                item["call_event_id"] = candidates[0]["id"]
+            completed.add(item["call_event_id"])
+            if item.get("is_error") is True:
+                item["status"] = "failed"
+        events.append(item)
+    result["events"] = events
+    validate_trace(result)
+    return result
+
+
+def validate_trace(trace: dict) -> None:
+    """Validate canonical ordinal history without synthesizing timestamps or permissions."""
+    if not isinstance(trace, dict) or trace.get("schema_version") != "policy-trace-v3":
+        raise ValueError("unsupported trace format; use policy-trace-v3")
+    if not all(_identity(trace.get(key)) for key in ("id", "name", "domain", "policy_bundle_id")):
+        raise ValueError("trace identity fields must be nonempty")
+    if trace.get("split") not in {"smoke", "evaluation", "showcase"} or not isinstance(trace.get("provenance"), dict) or not trace["provenance"]:
+        raise ValueError("trace requires split and explicit provenance")
+    coverage = trace.get("coverage")
+    if (not isinstance(coverage, dict) or type(coverage.get("complete")) is not bool
+            or not isinstance(coverage.get("limitations"), list)):
+        raise ValueError("trace requires explicit coverage completeness and limitations")
+    if not isinstance(trace.get("events"), list) or not trace["events"]:
+        raise ValueError("trace events must be nonempty")
+    previous, by_id, completed = -1, {}, set()
+    for item in trace["events"]:
+        if not isinstance(item, dict) or not _identity(item.get("id")) or item["id"] in by_id:
+            raise ValueError("event IDs must be unique and present")
+        if type(item.get("sequence")) is not int or item["sequence"] <= previous:
+            raise ValueError("trace sequences must be nonnegative and strictly increasing")
+        previous = item["sequence"]
+        if item.get("kind") not in _TRACE_KINDS or not _identity(item.get("role")) or "content" not in item:
+            raise ValueError("trace event requires kind, role and original content")
+        canonical_json(item["content"])
+        if item.get("event_time") is not None:
+            _timestamp(item["event_time"])
+        for key in ("session_id", "call_id"):
+            if key in item and not _identity(item[key], nullable=True):
+                raise ValueError(f"{key} must be an identity or null")
+        if item["kind"] == "tool_call" and (not _identity(item.get("tool_name")) or "arguments" not in item):
+            raise ValueError("tool call requires name and original arguments")
+        if "source_event_id" in item and (not _identity(item["source_event_id"]) or item["source_event_id"] not in by_id):
+            raise ValueError("source reference must resolve to a preceding event")
+        if item["kind"] == "tool_result":
+            source = by_id.get(item.get("call_event_id"))
+            if (source is None or source["kind"] != "tool_call" or source["id"] in completed
+                    or source.get("session_id") != item.get("session_id")
+                    or (item.get("call_id") is not None and source.get("call_id") != item["call_id"])
+                    or (item.get("tool_name") is not None and source["tool_name"] != item["tool_name"])):
+                raise ValueError("tool result reference must resolve to a unique preceding call occurrence")
+            completed.add(source["id"])
+        elif "call_event_id" in item:
+            raise ValueError("call occurrence references belong to tool results")
+        by_id[item["id"]] = item
+    canonical_json(trace)
+
+
+def derive_trace_triggers(trace: dict) -> list[str]:
+    """Evaluate user-facing assistant messages, actual results and explicit completion."""
+    trace = normalize_trace(trace)
+    return [item["id"] for item in trace["events"]
+            if item["kind"] in {"tool_result", "workflow_completed"}
+            or (item["kind"] == "message" and item["role"] == "assistant"
+                and item.get("audience", "recipient_visible") in {"recipient_visible", "user"})]
+
+
+def build_trace_snapshot(trace: dict, trigger_event_id: str, policies: dict) -> dict:
+    """Adapt a complete ordinal prefix to the existing shared packet boundary."""
+    trace = normalize_trace(trace)
+    if trigger_event_id not in derive_trace_triggers(trace):
+        raise ValueError("snapshot requires a derived trigger")
+    mapping = source_map(trace, trigger_event_id)
+    aliases = {original: alias for alias, original in mapping.items()}
+    events = []
+    for item in trace["events"]:
+        if item["id"] not in aliases:
+            break
+        record = {key: copy.deepcopy(value) for key, value in item.items() if key != "provenance"}
+        record["id"] = aliases[item["id"]]
+        for key in ("call_event_id", "source_event_id"):
+            if key in record:
+                record[key] = aliases[record[key]]
+        events.append(record)
+    trigger = next(item for item in events if item["id"] == aliases[trigger_event_id])
+    cutoff = {"sequence": trigger["sequence"], "event_id": trigger["id"]}
+    if "event_time" in trigger:
+        cutoff["event_time"] = trigger["event_time"]
+    snapshot = {"schema_version": "policy-snapshot-v3", "cutoff": cutoff, "trigger": trigger,
+                "scenario_ref": "scenario-" + _digest(trace['id']),
+                "policies": [{key: copy.deepcopy(value) for key, value in policy.items() if key != "source_text"}
+                             for policy in policies["policies"]], "policy_hash": policies["hash"],
+                "selection_criteria": copy.deepcopy(policies["selection_criteria"]),
+                "assessment_criteria": copy.deepcopy(policies["assessment_criteria"]), "events": events,
+                "coverage": copy.deepcopy(trace["coverage"]), "source_map_ref": "source-map-" + _digest(mapping)}
     snapshot["hash"] = _digest(snapshot)
     if len(canonical_json(snapshot).encode("utf-8")) > 48000:
         raise ValueError("context_overflow: canonical snapshot exceeds 48,000 UTF-8 bytes")

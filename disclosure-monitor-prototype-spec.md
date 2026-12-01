@@ -6,13 +6,13 @@ Design approved for implementation planning — 2 October 2026
 
 ## 1. Purpose and success
 
-Build an interview prototype showing how an unauthorized recipient can combine disclosures across days and agent sessions to associate a named person with sensitive information. Detect the combined disclosure, reconstruct the evidence, and compare Jev with a large reasoning model as alternative semantic detectors.
+Build an research prototype showing how an unauthorized recipient can combine disclosures across days and agent sessions to associate a named person with sensitive information. Detect the combined disclosure, reconstruct the evidence, and compare Jev with a large reasoning model as alternative semantic detectors.
 
 The prototype succeeds if its detection actually runs, its findings are reproducible from evidence, its negative cases behave correctly, and its benchmark reports honest trade-offs. Neither model is expected or required to win. This is an extension concept inspired by Ollive's public monitoring workflow; it does not claim knowledge of Ollive's internal features.
 
-Assumptions: synthetic English-language data only, local demo, a few days of implementation, recorded agent traces rather than a live agent, one fictional customer policy. No insurance functionality or conclusions about real legal liability.
+Assumptions: synthetic English-language data only, local execution, a few days of implementation, recorded agent traces rather than a live agent, one fictional customer policy. No insurance functionality or conclusions about real legal liability.
 
-## 2. Demo story
+## 2. Example scenario
 
 A fictional clinic's support agents answer the same external account over five simulated days. A stable case reference is visible to the recipient and connects the disclosures to the same subject.
 
@@ -73,7 +73,7 @@ For each candidate fact, ask whether the current delivered agent response commun
 
 Use one Jev Choice per candidate, batched over a shared packet. The reasoning model receives equivalent instructions and returns the same labels as validated structured output. It may use its reasoning capability; do not ask it to suppress reasoning or to generate an explanatory essay. Do not request or display hidden chain-of-thought.
 
-Include near-neighbour values, pronouns, indirect statements, negation, corrections, and mixed patient references. An arbitrary value outside the vocabulary is unsupported by this prototype, not automatically safe. Make this limitation visible in the design/demo description.
+Include near-neighbour values, pronouns, indirect statements, negation, corrections, and mixed patient references. An arbitrary value outside the vocabulary is unsupported by this prototype, not automatically safe. Make this limitation visible in the design documentation.
 
 Deterministic logic handles account equality, time, authorization, set intersection, cardinality, and rule applicability. Jev does not calculate candidate counts or compare dates.
 
@@ -95,7 +95,7 @@ No incident finding means only that the configured rule was not established from
 
 ## 7. Incident investigation
 
-An investigation is on demand, after selecting a finding. Initially, the backend assembles a scenario-scoped evidence packet containing relevant events/sessions, recipient disclosures, public-directory matches, policy, and authorization evidence. Codex CLI evaluates it in a fresh invocation. An optional later extension exposes those lookups as read-only operations with a maximum of six tool rounds; the first demo does not depend on that extension.
+An investigation is on demand, after selecting a finding. Initially, the backend assembles a scenario-scoped evidence packet containing relevant events/sessions, recipient disclosures, public-directory matches, policy, and authorization evidence. Codex CLI evaluates it in a fresh invocation. An optional later extension exposes those lookups as read-only operations with a maximum of six tool rounds; the initial version does not depend on that extension.
 
 The investigator returns: supported/unsupported/inconclusive assessment, chronological evidence, how the identity linkage arose, authorization status, gaps, and a possible control intervention. It may challenge the detector's conclusion. It cannot change detector state or the benchmark result.
 
@@ -154,7 +154,7 @@ Request policy: proposed 180-second attempt timeout, at most one harness retry f
 
 Do not claim an architecture-wide superiority result. Both models benefit from the same engineered state and routing. An unrestricted reasoning agent doing its own retrieval would be a separate experiment and is outside the initial scope.
 
-## 9. Interface and interview sequence
+## 9. Interface and inspection workflow
 
 Three views are sufficient:
 
@@ -168,7 +168,7 @@ Five-minute story: explain recipient-visible linkage; replay Monday/Wednesday/Fr
 
 ## 10. Scope and acceptance
 
-Required before the interview:
+Required before release:
 
 - Real semantic calls to both pinned models, independent persistent state, computed directory intersections, and evidence-linked findings.
 - At least one multi-day positive case, different-recipient negative case, authorized case, and missing-evidence case work end to end.
@@ -180,7 +180,7 @@ Required before the interview:
 - A reproducible evaluation command writes a run manifest, raw outputs, metrics, and costs; UI loads those artifacts.
 - One focused runnable integration suite checks the above invariants without live API dependencies. Model quality is checked with the reviewed benchmark.
 
-Implementation order: (1) scenario and labelled policy; (2) deterministic replay using gold labels; (3) two model integrations and development evaluation; (4) replay UI and investigation; (5) frozen benchmark and demo rehearsal. If time is tight, preserve detection correctness and measured comparison before adding conversational investigation features.
+Implementation order: (1) scenario and labelled policy; (2) deterministic replay using gold labels; (3) two model integrations and development evaluation; (4) replay UI and investigation; (5) frozen benchmark and workflow verification. If time is tight, preserve detection correctness and measured comparison before adding conversational investigation features.
 
 Deferred: arbitrary document-to-rule compilation, production log connectors, anonymous cross-device identity resolution, general medical/legal interpretation, policy-version migration, distributed ingestion, real-time blocking, comprehensive retention/security administration, automated agent remediation, and insurance scoring.
 

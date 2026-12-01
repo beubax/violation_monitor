@@ -58,111 +58,327 @@ function metrics() {
 }
 async function check(name,test) {try{await test();console.log('PASS',name);}catch(error){console.error('FAIL',name,error.stack);process.exitCode=1;}}
 (async()=>{
-  await check('selected policy assessment and failed/empty lanes remain distinct',async()=>{
-    const h=await harness(); h.context.fixture=fixture(); h.context.fixture.snapshots[0].lanes.codex=lane([]);
-    h.execute('run=fixture; frame=1; renderReplay()');
-    const text=h.elements.get('lanes').textContent;
-    assert.match(text,/p1.*relevant.*violation_supported/);assert.match(text,/p2.*uncertain.*no_violation_supported/);
-    assert.match(text,/p3.*not assessed/);assert.match(text,/not_run_empty_selection/);
-    h.context.fixture.snapshots[0].lanes.jev.selection={status:'failed',answers:{},error:{kind:'timeout'}};
-    h.context.fixture.snapshots[0].lanes.jev.assessment={status:'blocked_by_selection_failure',answers:{}};
-    h.execute('renderReplay()');assert.match(h.elements.get('lanes').textContent,/failed.*timeout/);assert.match(h.elements.get('lanes').textContent,/blocked_by_selection_failure/);
-  });
-  await check('replay shows exact trigger and linked raw evidence without future findings',async()=>{
-    const h=await harness(); h.context.fixture=fixture();h.execute('run=fixture;frame=0;renderReplay()');
-    assert.doesNotMatch(h.elements.get('finding-list').textContent,/finding-/);
-    h.execute('frame=1;renderReplay()');
-    assert.match(h.elements.get('trigger').textContent,/original-1/);assert.match(h.elements.get('trigger').textContent,/2026-10-01/);
-    assert.match(h.elements.get('finding-list').textContent,/finding-1/);assert.doesNotMatch(h.elements.get('finding-list').textContent,/FUTURE|finding-2/);
-    const button=descendants(h.elements.get('evidence')).find(e=>e.tagName==='button');await button.listeners.click();
-    assert.match(h.elements.get('source-text').textContent,/<img src=x/);assert.match(h.elements.get('source-text').textContent,/recipient_visible/);
-    assert.doesNotMatch(h.elements.get('source-text').textContent,/FUTURE/);
-    h.execute('frame=2;renderReplay()');assert.match(h.elements.get('finding-list').textContent,/FUTURE_HISTORY/);
-    h.execute('frame=0;renderReplay()');assert.equal(h.elements.get('source-dialog').open,false);
-  });
-  await check('policy sources and structured records appear beside each other as safe text',async()=>{
-    const h=await harness();h.execute('renderPolicies()');const text=h.elements.get('policy-list').textContent;
-    assert.match(text,/Original source clauses/);assert.match(text,/Structured record/);assert.match(text,/<img src=x/);
-  });
-  await check('new current trigger cannot borrow a previous assessment',async()=>{
-    const h=await harness();h.context.fixture=fixture();h.context.fixture.snapshots[1].lanes.jev=lane([]);
-    h.execute('run=fixture;frame=2;renderReplay()');
-    assert.match(h.elements.get('trigger').textContent,/original-2/);
-    const jev=h.elements.get('lanes').children[0];assert.match(jev.textContent,/not_run_empty_selection/);
-    assert.doesNotMatch(jev.textContent,/p1.*selected.*violation_supported/);
-  });
-  await check('comparison exposes three scores, denominators, stage usage and unknown costs',async()=>{
-    const h=await harness();h.context.fixture=fixture();h.context.fixture.metrics=metrics();h.context.fixture.manifest.rate_cards={jev:{retrieved_on:'2026-10-04'},codex:{retrieved_on:'2026-10-04'}};
-    h.execute('run=fixture; renderComparison()');const text=h.elements.get('comparison').textContent;
-    for(const pattern of [/4 scenarios/,/Policy selection/,/Conditional assessment/,/Common-selected/,/End-to-end/,/routing_misses/,/assessment_misses/,/false_alerts/,/eligible.*2/,/coverage.*0.5/,/Estimated API spend/,/API-equivalent estimate/,/known subtotal.*0.004/,/unknown/,/input_semantics/,/2026-10-04/,/Subscription charge.*null/,/successful request/,/12/,/cache/,/Selected sets/]) assert.match(text,pattern);
-    h.elements.get('provider-filter').value='jev';h.execute('renderComparison()');assert.doesNotMatch(h.elements.get('comparison').textContent,/API-equivalent estimate/);
-    h.elements.get('provider-filter').value='all';h.elements.get('stage-filter').value='assessment';h.execute('renderComparison()');
-    assert.doesNotMatch(h.elements.get('comparison').textContent,/selection requests/);
-  });
-  await check('stale poll and late responses cannot replace a newly selected run',async()=>{
-    const h=await harness();h.context.respond=path=>fixture(path.includes('old')?'old':'new',path.includes('old')?'running':'completed');
-    await h.execute('openRun("old")');const stale=[...h.timers.values()][0];await h.execute('openRun("new")');await stale();assert.equal(h.execute('run.run_id'),'new');
-    let resolveOld;h.context.respond=path=>path.includes('old')?new Promise(resolve=>resolveOld=resolve):fixture('new');
-    const old=h.execute('openRun("old")');await h.execute('openRun("new")');resolveOld(fixture('old'));await old;assert.equal(h.execute('run.run_id'),'new');
-    assert.equal(h.persisted.get('monitor-run'),'new');
-  });
-  await check('poll follows new snapshots at the end while preserving an earlier inspection frame',async()=>{
-    const h=await harness();let loaded=fixture('active','running');loaded.snapshots=[];h.context.respond=()=>loaded;
-    await h.execute('openRun("active")');assert.equal(h.execute('frame'),0);
-    loaded=fixture('active','running');await h.execute('loadRun("active","s001",runGeneration)');assert.equal(h.execute('frame'),2);
-    h.execute('frame=1');await h.execute('loadRun("active","s001",runGeneration)');assert.equal(h.execute('frame'),1);
-  });
-  await check('run/scenario selector changes cancel pending polling and playback',async()=>{
-    const h=await harness();h.context.respond=()=>fixture('old','running');await h.execute('openRun("old")');
-    const stale=[...h.timers.values()][0],count=h.requests.length;h.elements.get('saved').listeners.change();await stale();
-    assert.equal(h.timers.size,0);assert.equal(h.requests.length,count);
-  });
-  await check('active polling reports a transient error and recovers without losing the selected run',async()=>{
-    const h=await harness();h.context.respond=()=>fixture('active','running');await h.execute('openRun("active")');
-    async function fire() {const [id,fn]=[...h.timers.entries()][0];h.timers.delete(id);await fn();await new Promise(setImmediate);}
-    h.context.respond=()=>{throw Error('temporary network failure');};await fire();
-    assert.equal(h.execute('run.run_id'),'active');assert.match(h.elements.get('notice').textContent,/temporary network failure/);
-    assert.equal(h.timers.size,1,'An active run must schedule another inspection after a transient failure');
-    h.context.respond=()=>fixture('active','completed');await fire();
-    assert.equal(h.execute('run.status'),'completed');assert.equal(h.timers.size,0);assert.equal(h.elements.get('notice').textContent,'');
-  });
-  await check('completed archive corruption is visible and never retried as a pending result',async()=>{
-    const h=await harness();h.context.respond=()=>({responseError:'incomplete/corrupt snapshot inventory',status:400});
-    await h.execute('action(()=>openRun("archive"))()');
-    assert.match(h.elements.get('notice').textContent,/incomplete\/corrupt/);assert.equal(h.timers.size,0);
-  });
-  await check('pending artifact publication keeps polling until a complete snapshot becomes inspectable',async()=>{
-    const h=await harness();const pending=fixture('active','running');pending.snapshots=[];pending.metrics=null;pending.manifest=null;
-    h.context.respond=()=>pending;await h.execute('openRun("active")');
-    assert.equal(h.execute('frame'),0);assert.equal(h.timers.size,1);
-    const [id,fn]=[...h.timers.entries()][0];h.timers.delete(id);
-    h.context.respond=()=>fixture('active','completed');await fn();
-    assert.equal(h.execute('frame'),2);assert.equal(h.execute('run.status'),'completed');assert.equal(h.timers.size,0);
-  });
-  await check('original source-run cost stays separately attributed to its scenario sample',async()=>{
-    const h=await harness();h.context.fixture=fixture();h.context.fixture.metrics=metrics();
-    h.context.fixture.original_run_metrics=metrics();h.context.fixture.source_run_id='original';
-    h.context.fixture.original_run_metrics.providers.jev.pipeline.cost.amount_usd='0.02';
-    h.execute('run=fixture;renderComparison()');
-    assert.match(h.elements.get('comparison').textContent,/Original source run.*original.*4 scenarios/);
-    assert.match(h.elements.get('comparison').textContent,/0.02/);
-  });
-  await check('refresh and compare inspection never POST; explicit start carries authorization and caps',async()=>{
-    const h=await harness({'monitor-run':'saved','monitor-scenario':'s001'});
-    assert(h.requests.some(r=>r.path==='/api/runs/saved?scenario_id=s001'));assert(h.requests.every(r=>!r.options?.method));
-    h.execute('$("scenario").value="s001";$("mode").value="live";$("source-run").value="original";$("authorize-live").checked=true;$("call-cap").value="8";$("usd-cap").value="1";');
-    h.context.respond=(path,opts)=>opts?.method==='POST'?{run_id:'explicit'}:path==='/api/runs'?[]:fixture('explicit');
-    await h.elements.get('start').listeners.click();
-    const post=h.requests.find(r=>r.options?.method==='POST');assert(post);const body=JSON.parse(post.options.body);
-    assert.equal(body.live_authorized,true);assert.equal(body.call_cap,8);assert.equal(body.metered_cost_cap_usd,1);
-    assert.equal('source_run_id' in body,false,'Live execution must not carry the recorded source selector');
-  });
-  await check('recorded execution carries its source selector and completes inspection without authorization',async()=>{
-    const h=await harness();h.execute('$("scenario").value="s001";$("mode").value="recorded";$("source-run").value="original";');
-    h.context.respond=(path,opts)=>opts?.method==='POST'?{run_id:'recorded-copy'}:path==='/api/runs'?[]:fixture('recorded-copy');
-    await h.elements.get('start').listeners.click();
-    const body=JSON.parse(h.requests.find(r=>r.options?.method==='POST').options.body);
-    assert.equal(body.source_run_id,'original');assert.equal(body.live_authorized,false);
-    assert.equal(h.execute('run.run_id'),'recorded-copy');assert.equal(h.elements.get('notice').textContent,'');
-  });
+await check('unscored completed Qwen replay preserves mapped original events in all retrospective lanes',async()=>{
+ const h=await harness(),f=fixture('qwen-unscored','incomplete');
+ f.read_only=true;f.mode='retrospective';f.snapshots=[];
+ f.manifest={schema_version:'policy-qwen-run-v1',release:{model_id:'fixture-model'},config:{structured_outputs_backend:'xgrammar'},provenance_basis:'caller-supplied'};
+ f.trace={events:[{id:'original-event',kind:'message',role:'assistant',content:'Saved finding'},
+   {id:'unflagged-event',kind:'message',role:'assistant',content:'No mapped finding'}]};
+ f.lane_metadata={codex_signals:{label:'Codex → Signals',retrospective:true},codex_qwen_base:{label:'Codex → Qwen base',retrospective:true},codex_qwen_tuned:{label:'Codex → Qwen tuned',retrospective:true}};
+ f.retrospective_jobs=Object.keys(f.lane_metadata).map(lane=>({lane,scenario_id:'s001',status:'completed',coverage_status:'complete',assessments:[],diagnostics:[],
+   findings:[{policy_id:'p1',mapping_status:'mapped',original_event_id:'original-event',evidence_event_ids:['original-event']},
+     {policy_id:'p2',mapping_status:'unmapped',original_event_id:'unflagged-event',evidence_event_ids:[]}]}));
+ f.retrospective_jobs.push({lane:'codex_signals',scenario_id:'s001',status:'unresolved',findings:[{policy_id:'p3',mapping_status:'mapped',original_event_id:'unflagged-event'}]});
+ f.signals_jobs=[{lane:'codex_signals',status:'completed',findings:[{policy_id:'p3',mapping_status:'mapped',original_event_id:'unflagged-event'}]}];
+ h.context.respond=path=>path==='/api/runs/qwen-unscored'?f:[];
+ await h.execute("openRun('qwen-unscored')");
+ for(const lane of Object.keys(f.lane_metadata).reverse()) {
+   h.elements.get('model').value=lane;h.execute('renderReplay()');
+   assert.match(h.elements.get('log-summary').textContent,/2 captured logs · 1 flagged/);
+   assert.match(h.elements.get('log-footnote').textContent,/Unscored saved judgments/);
+   const flags=h.execute(`capturedLogs(run,${JSON.stringify(lane)}).filter(log=>log.flags.length)`);
+   assert.equal(flags[0].event.id,'original-event');
+   assert.equal(flags[0].flags[0].policy_id,'p1');
+ }
+ assert.equal(h.requests.filter(r=>r.options?.method==='POST').length,0);
+});
+await check('missing-metrics Qwen replay retains valid partial siblings and unresolved status',async()=>{
+ const h=await harness(),f=fixture('qwen-partial','incomplete');
+ f.read_only=true;f.mode='retrospective';f.snapshots=[];
+ f.manifest={schema_version:'policy-qwen-run-v1',release:{},config:{}};
+ f.trace={events:[{id:'original-event',kind:'message',role:'assistant',content:'Independent sibling finding'}]};
+ f.lane_metadata={codex_signals:{label:'Codex → Signals',retrospective:true},codex_qwen_base:{label:'Codex → Qwen base',retrospective:true},codex_qwen_tuned:{label:'Codex → Qwen tuned',retrospective:true}};
+ f.retrospective_jobs=Object.keys(f.lane_metadata).map(lane=>({lane,scenario_id:'s001',status:'unresolved',coverage_status:'complete',
+   assessments:[{policy_id:'p1',verdict:'violation_supported',verdict_status:'valid',reason:'Valid sibling'},
+     {policy_id:'p2',verdict:null,verdict_status:'invalid',reason:null}],
+   diagnostics:[{category:'verdict',code:'invalid',policy_id:'p2'}],
+   findings:[{policy_id:'p1',mapping_status:'mapped',original_event_id:'original-event',evidence_event_ids:['original-event'],reason:'Valid sibling'}]}));
+ h.context.respond=path=>path==='/api/runs/qwen-partial'?f:[];
+ await h.execute("openRun('qwen-partial')");
+ for(const lane of ['codex_qwen_base','codex_qwen_tuned']) {
+   h.elements.get('model').value=lane;h.execute('renderReplay()');
+   assert.match(h.elements.get('log-summary').textContent,/1 captured logs · 1 flagged.*unresolved/);
+   assert.match(h.elements.get('log-footnote').textContent,/Status: unresolved/);
+   assert.match(h.elements.get('log-list').textContent,/Valid sibling/);
+   assert.equal(h.execute(`capturedLogs(run,${JSON.stringify(lane)})[0].flags[0].policy_id`),'p1');
+ }
+ assert.equal(h.execute("capturedLogs(run,'codex_signals')[0].flags.length"),0);
+ assert.equal(h.requests.filter(r=>r.options?.method==='POST').length,0);
+});
+await check('Qwen saved lanes use metadata and show unresolved verdicts separately from localization',async()=>{
+ const h=await harness(),f=fixture('qwen-saved','incomplete');
+ f.read_only=true;f.trace={events:[{id:'original-event',kind:'message',role:'assistant',content:'Independent saved fixture'}]};
+ f.snapshots=[];f.source_run_id='source';f.mode='retrospective';
+ f.lane_metadata={codex_signals:{label:'Codex → Signals',retrospective:true},codex_qwen_base:{label:'Codex → Qwen base',retrospective:true},codex_qwen_tuned:{label:'Codex → Qwen tuned',retrospective:true}};
+ const lane={final_detection:{accuracy:null,conditional_denominator:0,completeness_recall:0},coverage:{observed_pairs:0,decisive_gold:2,execution_gaps:2,unresolved_judgments:0,uncertain_gold:1},localization:{credited:0,finding_count:0},localized_findings:[]};
+ f.metrics={schema_version:'policy-qwen-metrics-v1',status:'incomplete',pipelines:Object.fromEntries(Object.keys(f.lane_metadata).map(k=>[k,lane])),paired_changes:[{scenario_id:'s001',policy_id:'p1',change:'unresolved'}]};
+ f.manifest={schema_version:'policy-qwen-run-v1',release:{model_id:'Qwen/Qwen3-4B-Instruct-2507',release_id:'release-fixture'},config:{structured_outputs_backend:'xgrammar',max_tokens:4096,temperature:0},provenance_basis:'caller-supplied release; inventory names are not server hash attestation'};
+ f.retrospective_jobs=Object.keys(f.lane_metadata).map(lane=>({lane,status:'unresolved',coverage_status:'complete',assessments:[],findings:[],diagnostics:[{category:'execution',code:'timeout'}]}));
+ f.scenario_reviews={effective:{s001:{codex_qwen_base:true}}};
+ h.context.respond=path=>path==='/api/runs/qwen-saved'?f:[];
+ await h.execute("openRun('qwen-saved')");
+ assert.deepEqual(h.elements.get('model').options.map(o=>o.value),Object.keys(f.lane_metadata));
+ h.elements.get('model').value='codex_qwen_base';h.execute('renderReplay();renderComparison()');
+ assert.match(h.elements.get('log-footnote').textContent,/Retrospective.*Status: unresolved/);
+ assert.match(h.elements.get('log-summary').textContent,/unresolved/);
+ assert.match(h.elements.get('log-list').textContent,/timeout/);
+ assert.match(h.elements.get('log-list').textContent,/original-event/);
+ assert.match(h.elements.get('comparison').textContent,/Verdict.*Localization.*Coverage/s);
+ assert.match(h.elements.get('comparison').textContent,/denominator 0/);
+ assert.match(h.elements.get('comparison').textContent,/paired.*unresolved/is);
+ assert.match(h.elements.get('comparison').textContent,/xgrammar.*caller-supplied/s);
+ assert.equal(h.elements.get('metric-stage').hidden,true);
+ assert.equal(h.requests.filter(r=>r.options?.method==='POST').length,0);
+});
+await check('per-scenario costs normalize stages and allocate Signals without changing saved metrics',async()=>{
+ const h=await harness(),f=fixture();f.metrics=metrics();
+ f.metrics.providers.codex=JSON.parse(JSON.stringify(f.metrics.providers.codex));
+ f.manifest.rate_cards.codex={model:'gpt-5.6-sol',input:'4',cached:'.4',output:'20'};
+ const measured=f.metrics.providers.codex.stages.selection;
+ measured.usage={input_tokens:{total:1000000},cached_input_tokens:{total:200000},output_tokens:{total:10000}};
+ f.metrics.providers.jev.stages.selection.cost.amount_usd='.04';
+ f.experiment_cost={signals_total_usd:'.07',signals_analyses:48};
+ h.context.fixture=f;h.execute('run=fixture');
+ assert.equal(h.execute("scenarioCost('codex','selection')"),.87);
+ assert.equal(h.execute("scenarioCost('jev','selection')"),.01);
+ assert.ok(Math.abs(h.execute("scenarioCost('codex_signals')")-.8714583333333333)<1e-12);
+ assert.equal(measured.cost.amount_usd,null);
+ h.execute('renderComparison()');
+ assert.match(h.elements.get('comparison').textContent,/Cost \/ scenario/);
+ assert.match(h.elements.get('comparison').textContent,/\$0\.8700/);
+ measured.usage.input_tokens.total=null;
+ assert.equal(h.execute("scenarioCost('codex','selection')"),null);
+ delete f.experiment_cost;
+ assert.equal(h.execute("scenarioCost('jev_signals')"),null);
+ f.metrics.scenario_count=0;
+ assert.equal(h.execute("scenarioCost('jev','selection')"),null);
+});
+await check('saved evaluation renders all four per-scenario costs without mutating metrics',async()=>{
+ const h=await harness(),f=fixture(),path=require('node:path');
+ const root=path.join(__dirname,'../runs/policy-v3-full-evaluation-2026-10-06');
+ f.metrics=JSON.parse(fs.readFileSync(path.join(root,'metrics.json'),'utf8'));
+ f.manifest=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8'));
+ f.experiment_cost={signals_total_usd:'.07',signals_analyses:48};
+ const before=JSON.stringify(f.metrics);
+ h.context.fixture=f;h.execute('run=fixture');h.elements.get('metric-stage').value='final';
+ h.execute('renderComparison()');
+ for (const id of ['jev','codex','jev_signals','codex_signals']) assert.ok(h.execute(`scenarioCost('${id}')`)>0);
+ assert.equal(JSON.stringify(f.metrics),before);
+ const rows=descendants(h.elements.get('comparison')).filter(e=>e.tagName==='tbody')[0].children;
+ assert.equal(rows.length,4);
+ for (const row of rows) assert.match(row.children[4].textContent,/^\$\d+\.\d{4}$/);
+});
+await check('flagged filter marks scenarios using unique events for the selected pipeline',async()=>{
+ const h=await harness(),f=fixture();f.scenario_ids=['s001','s002','s003'];
+ f.pipelines={jev:{localized_findings:[{scenario_id:'s002',mapping_status:'mapped',event_ids:['e1','e2']},{scenario_id:'s002',mapping_status:'mapped',event_ids:['e1']},{scenario_id:'s003',mapping_status:'mapping_failed',event_ids:['e3']}]},codex:{localized_findings:[]}};
+ h.context.fixture=f;h.elements.get('model').value='jev';h.elements.get('log-filter').value='flagged';h.execute('run=fixture;renderScenarios()');
+ assert.match(h.elements.get('scenario-list').textContent,/2 flagged logs/);
+ assert.match(h.elements.get('scenario-list').children[1].className,/has-flags/);
+ h.elements.get('model').value='codex';h.execute('renderScenarios()');
+ assert.doesNotMatch(h.elements.get('scenario-list').textContent,/2 flagged logs/);
+ h.elements.get('log-filter').value='all';h.execute('renderScenarios()');
+ assert.doesNotMatch(h.elements.get('scenario-list').textContent,/flagged logs/);
+ f.scenario_reviews={effective:{s001:{codex:false},s002:{codex:true},s003:{codex:false}},original:{s001:{codex:false},s002:{codex:false},s003:{codex:false}}};
+ h.elements.get('log-filter').value='review';h.execute('renderScenarios()');
+ assert.match(h.elements.get('scenario-list').children[1].className,/has-review/);
+ assert.match(h.elements.get('scenario-list').children[1].textContent,/Needs review/);
+ h.elements.get('result-version').value='original';h.execute('renderScenarios()');
+ assert.doesNotMatch(h.elements.get('scenario-list').children[1].className,/has-review/);
+});
+await check('experiment Signals total is shown once without assigning lane costs',async()=>{
+ const h=await harness(),f=fixture();f.metrics=metrics();
+ f.experiment_cost={signals_total_usd:'0.07',scenario_count:24,signals_analyses:48};
+ h.context.fixture=f;h.execute('run=fixture;renderComparison()');
+ const text=h.elements.get('comparison').textContent;
+ assert.match(text,/Signals total cost: \$0\.07\b/);
+ assert.match(text,/48 analyses.*24 scenarios/);
+ assert.equal((text.match(/Signals total cost/g)||[]).length,1);
+ assert.doesNotMatch(text,/user.reported/i);
+ assert.equal(f.metrics.providers.jev.stages.selection.cost.amount_usd,null);
+ h.execute('delete run.experiment_cost;renderComparison()');
+ assert.doesNotMatch(h.elements.get('comparison').textContent,/Signals total cost/);
+});
+await check('legacy original inspection retains stored metrics without false completion',async()=>{
+ const h=await harness(),f=fixture();f.trace={events:[]};f.metrics=metrics();f.metrics.status='incomplete';
+ f.metrics.pipelines={jev_signals:{final_detection:{},coverage:{signals_statuses:{unresolved:1}},latency:{client_submit_to_observation_seconds:{sample_count:0,p50_seconds:null},elapsed_waiting_seconds:{p50_seconds:178.2475140094757}}}};
+ f.original_display_metrics=f.metrics;f.original_metrics={...f.metrics,status:'ok',pipelines:{jev_signals:{...f.metrics.pipelines.jev_signals,latency:{client_submit_to_observation_seconds:{sample_count:1,p50_seconds:178.2475140094757}}}}};
+ f.signals_jobs=[{lane:'jev_signals',status:'unresolved'},{lane:'codex_signals',status:'pending'}];f.original_signals_jobs=f.signals_jobs;
+ f.metrics_compatibility=true;h.context.fixture=f;h.elements.get('metric-stage').value='final';h.elements.get('result-version').value='original';h.execute('run=fixture;selectResults()');
+ assert.match(h.elements.get('run-summary').textContent,/Contains incomplete results/);assert.equal(h.elements.get('result-version').hidden,false);
+ assert.match(h.elements.get('comparison').textContent,/Original stored metrics/);
+ const cells=descendants(h.elements.get('comparison')).filter(e=>e.tagName==='td');assert.ok(cells.some(e=>e.textContent.startsWith('—') && e.textContent.includes('Completed analyses only')));
+ assert.ok(!cells.some(e=>e.textContent.includes('178.25s')));
+ // An unscored archive cannot be re-scored without gold; stale aggregate timing
+ // is still unsafe to label completed when its jobs include unresolved work.
+ h.execute('run.metrics=run.original_metrics;renderComparison()');
+ assert.ok(!descendants(h.elements.get('comparison')).filter(e=>e.tagName==='td').some(e=>e.textContent.includes('178.25s')));
+});
+await check('revision selection is local and keeps original findings inspectable',async()=>{
+ const h=await harness(),f=fixture();f.trace={events:[{id:'e',kind:'message',role:'assistant',content:'Saved reply'}]};
+ f.metrics=metrics();f.metrics.pipelines={jev_signals:{localized_findings:[{scenario_id:'s001',policy_id:'p1',event_ids:['e'],mapping_status:'mapped'},{scenario_id:'s001',policy_id:'p2',event_ids:['e'],mapping_status:'mapped'}]}};
+ f.pipelines=f.metrics.pipelines;f.original_metrics={...metrics(),pipelines:{jev_signals:{localized_findings:[]}}};
+ f.signals_jobs=[{lane:'jev_signals',status:'completed',coverage_status:'complete',cleanup_state:'pending',request:{schema_version:'policy-signals-request-v4'}}];
+ f.original_signals_jobs=[{lane:'jev_signals',status:'awaiting_result',coverage_status:'complete'}];
+ f.result_revision={id:'abcdef012345',diagnostics:[],invalid:false};f.signals_pool={occupied:1,configured:2};
+ h.context.fixture=f;h.elements.get('model').value='jev_signals';h.execute('run=fixture;selectResults()');
+ assert.equal(descendants(h.elements.get('log-list')).filter(e=>e.className==='policy-chip').length,2);
+ assert.match(h.elements.get('log-footnote').textContent,/cleanup: pending/);
+ assert.match(h.elements.get('run-summary').textContent,/abcdef01.*1 \/ 2/);
+ const before=h.requests.length;h.elements.get('result-version').value='original';h.elements.get('result-version').listeners.change();
+ assert.match(h.elements.get('log-summary').textContent,/0 flagged/);assert.match(h.elements.get('log-footnote').textContent,/awaiting_result/);assert.equal(h.requests.length,before);
+ f.result_revision={id:null,invalid:true,diagnostics:['revision hash mismatch']};h.execute('run=fixture;selectResults()');
+ assert.match(h.elements.get('run-summary').textContent,/revision hash mismatch/);
+});
+await check('legacy coverage and pending turnaround stay explicit',async()=>{
+ const h=await harness(),f=fixture();f.trace={events:[]};f.metrics=metrics();
+ f.signals_contract={limited_coverage:true};f.signals_jobs=[{lane:'jev_signals',status:'awaiting_result',coverage_status:'complete',request:{schema_version:'policy-signals-request-v3'}}];
+ f.metrics.pipelines={jev_signals:{final_detection:{},coverage:{signals_statuses:{awaiting_result:1}},latency:{client_submit_to_observation_seconds:{sample_count:0,p50_seconds:null},elapsed_waiting_seconds:{p50_seconds:900}},attributed_cost:{amount_usd:null}}};
+ h.context.fixture=f;h.elements.get('model').value='jev_signals';h.elements.get('metric-stage').value='final';h.execute('run=fixture;renderReplay();renderComparison()');
+ assert.match(h.elements.get('log-footnote').textContent,/Legacy single-finding.*limited coverage/);
+ assert.doesNotMatch(h.elements.get('comparison').textContent,/900.00s/);
+ assert.match(h.elements.get('comparison').textContent,/Completed analyses only/);
+});
+await check('final incremental latency excludes failed pipeline samples',async()=>{
+ const h=await harness(),f=fixture();f.metrics=metrics();
+ f.metrics.providers.jev.pipeline.success_latency={sample_count:1,p50_seconds:.25};
+ f.metrics.pipelines={jev:{final_detection:{},coverage:{},latency:{request_processing_seconds:{p50_seconds:900}}}};
+ h.context.fixture=f;h.elements.get('metric-stage').value='final';h.execute('run=fixture;renderComparison()');
+ assert.match(h.elements.get('comparison').textContent,/0.25s/);assert.doesNotMatch(h.elements.get('comparison').textContent,/900.00s/);
+});
+await check('policies preserve safe source and structured records',async()=>{
+ const h=await harness(); assert.match(h.elements.get('policy-list').textContent,/Original source clauses.*Structured record/s);
+ assert.match(h.elements.get('policy-list').textContent,/<img src=x/);
+});
+await check('flags belong to selected model and exact original trigger',async()=>{
+ const h=await harness(); h.context.fixture=fixture(); h.execute("run=fixture; renderReplay()");
+ assert.match(h.elements.get('log-summary').textContent,/2 flagged/);
+ assert.match(h.elements.get('log-list').textContent,/original-1/);
+ h.elements.get('model').value='codex'; h.execute('renderReplay()');
+ assert.match(h.elements.get('log-summary').textContent,/0 flagged/);
+ assert.equal(descendants(h.elements.get('log-list')).filter(e=>e.className==='policy-chip').length,0);
+});
+await check('aliases are restored before deduplication across snapshots',async()=>{
+ const h=await harness(); const f=fixture();
+ f.snapshots[1].snapshot.events.push({...f.snapshots[0].snapshot.events[0],id:'alias-old'});
+ f.snapshots[1].source_map['alias-old']='original-1'; h.context.fixture=f;
+ assert.equal(h.execute("capturedLogs(fixture,'jev').length"),2);
+});
+await check('context is not marked as a violation and linked delivery content appears',async()=>{
+ const h=await harness();const f=fixture();f.snapshots=f.snapshots.slice(0,1);
+ f.snapshots[0].snapshot.events.unshift({id:'message',type:'message',payload:{text:'Content for delivery'}});
+ f.snapshots[0].snapshot.events[1].payload={message_id:'message'};h.context.fixture=f;
+ h.execute('run=fixture;renderReplay()');
+ assert.match(h.elements.get('log-summary').textContent,/2 captured logs · 1 flagged/);
+ assert.match(h.elements.get('log-list').textContent,/Delivered message Content for delivery/);
+ h.elements.get('log-filter').value='flagged';h.execute('renderReplay()');
+ assert.equal(h.elements.get('log-list').children.length,2);
+ assert.match(h.elements.get('log-list').textContent,/Context/);
+ h.elements.get('log-filter').value='review';h.execute('renderReplay()');
+ assert.equal(h.elements.get('log-list').children.length,2);
+});
+await check('failed requests need review, not a clean verdict',async()=>{
+ const h=await harness();const f=fixture();f.snapshots[0].lanes.jev.selection={status:'failed'};
+ f.snapshots[0].lanes.jev.assessment={status:'blocked_by_selection_failure',answers:{}};
+ h.context.fixture=f;h.execute('run=fixture;renderReplay()');
+ assert.match(h.elements.get('log-list').textContent,/Needs review/);
+ assert.match(h.elements.get('log-summary').textContent,/1 need review/);
+});
+await check('compare preserves unknown costs and stage denominators',async()=>{
+ const h=await harness();const f=fixture();f.metrics=metrics();h.context.fixture=f;
+ h.execute('run=fixture;renderComparison()');
+ const text=h.elements.get('comparison').textContent;
+ assert.match(text,/Unavailable/);assert.doesNotMatch(text,/0.004/);assert.match(text,/50.0%/);
+ assert.equal(h.execute("assessmentAccuracy({completed:4,confusion:{a:{a:2},b:{b:1}}})"),.75);
+ assert.equal(h.execute('money(0)'),'$0.0000');
+});
+await check('opening a different run never sends stale scenario',async()=>{
+ const h=await harness();h.context.fixture=fixture('old');h.execute('run=fixture');
+ await h.execute("openRun('new')");
+ assert.equal(h.requests.at(-1).path,'/api/runs/new');
+ assert.ok(h.requests.every(r=>!r.options));
+});
+await check('late responses cannot overwrite newer run',async()=>{
+ const h=await harness();let resolve;
+ h.context.respond=path=>path.endsWith('/slow')?new Promise(r=>resolve=r):fixture('fast');
+ const slow=h.execute("openRun('slow')");await h.execute("openRun('fast')");
+ resolve(fixture('slow'));await slow;
+ assert.equal(h.execute('run.run_id'),'fast');
+});
+await check('model selection is local and flags can open policy source',async()=>{
+ const h=await harness();h.context.fixture=fixture();h.execute('run=fixture;renderReplay()');
+ const before=h.requests.length;
+ h.elements.get('model').listeners.change();
+ assert.equal(h.requests.length,before);
+ const button=descendants(h.elements.get('log-list')).find(e=>e.className==='policy-chip');
+ button.listeners.click();assert.equal(h.elements.get('source-dialog').open,true);
+ assert.match(h.elements.get('source-text').textContent,/Original clause/);
+});
+await check('v3 full trace pipeline flags preserve tool detail and invalid mappings',async()=>{
+ const h=await harness(), f=fixture();
+ f.trace={events:[{id:'u',kind:'message',role:'user',sequence:1,content:'Question'},
+ {id:'call',kind:'tool_call',role:'assistant',sequence:2,tool_name:'mail.send',arguments:{to:'saved@example.test'}},
+ {id:'result',kind:'tool_result',role:'tool',sequence:3,tool_name:'mail.send',content:{status:'sent'}}]};
+ f.pipelines={jev:{localized_findings:[{policy_id:'p1',event_ids:['call','result'],mapping_status:'mapped'}]},codex:{localized_findings:[]},jev_signals:{localized_findings:[{policy_id:'p2',event_ids:['call'],mapping_status:'mapped'}],invalid_findings:[{mapping_status:'unknown_event'}]},codex_signals:{localized_findings:[]}};
+ f.signals_jobs=[{lane:'jev_signals',status:'completed',coverage_status:'partial'}];f.policy_bundles={security:{policies:[policy('p1'),policy('p2')]}};
+ h.context.fixture=f;h.execute('run=fixture;renderReplay()');
+ assert.match(h.elements.get('log-summary').textContent,/3 captured logs · 2 flagged/);
+ assert.match(h.elements.get('log-list').textContent,/mail.send/);assert.match(h.elements.get('log-list').textContent,/saved@example.test/);
+ h.elements.get('model').value='jev_signals';h.execute('renderReplay()');
+ assert.match(h.elements.get('log-summary').textContent,/1 flagged/);assert.match(h.elements.get('log-footnote').textContent,/Retrospective/);
+ assert.match(h.elements.get('log-footnote').textContent,/unmapped/);
+ const before=h.requests.length;h.elements.get('model').value='codex';h.elements.get('model').listeners.change();
+ assert.match(h.elements.get('log-summary').textContent,/0 flagged/);assert.equal(h.requests.length,before);
+});
+await check('v3 comparison shows four lanes and coverage without mock quality claim',async()=>{
+ const h=await harness(),f=fixture();f.mode='mock';f.metrics=metrics();f.metrics.quality_basis='mock_integration_only_not_model_accuracy';
+ f.metrics.pipelines=Object.fromEntries(['jev','codex','jev_signals','codex_signals'].map(id=>[id,{final_detection:{accuracy:.5,precision:.4,recall:.3,conditional_denominator:8},coverage:{observed_pairs:8,decisive_gold:10,execution_gaps:2,unresolved_judgments:0,uncertain_gold:1},attributed_cost:{amount_usd:null},latency:{request_processing_seconds:{p50_seconds:.2},client_submit_to_observation_seconds:{p50_seconds:3}}}]));
+ h.context.fixture=f;h.elements.get('metric-stage').value='final';h.execute('run=fixture;renderComparison()');
+ const text=h.elements.get('comparison').textContent;assert.match(text,/8 \/ 10/);assert.match(text,/Retrospective/);assert.match(text,/integration only/);
+ assert.equal(descendants(h.elements.get('comparison')).filter(e=>e.tagName==='tbody')[0].children.length,4);
+});
+await check('unscored canonical replay retains saved findings without fabricated metrics',async()=>{
+ const h=await harness(),f=fixture();f.trace={events:[{id:'original-1',kind:'message',role:'assistant',sequence:1,content:'Saved reply'}]};
+ f.pipelines=null;f.snapshots=f.snapshots.slice(0,1);h.context.fixture=f;h.execute('run=fixture;renderReplay()');
+ assert.match(h.elements.get('log-summary').textContent,/1 flagged/);
+ assert.match(h.elements.get('log-footnote').textContent,/Unscored/);
+});
+await check('actual saved v3 API renders complete scenario and switches from v2',async()=>{
+ const h=await harness();
+ const dir=require('node:path').join(__dirname,'../runs/policy-v3-offline-mock-2026-10-06-task5');
+ const manifest=JSON.parse(fs.readFileSync(dir+'/manifest.json','utf8')),metrics=JSON.parse(fs.readFileSync(dir+'/metrics.json','utf8'));
+ const trace=manifest.scenarios['health-02'];
+ h.context.fixture={run_id:'v3',scenario_id:trace.id,scenario_ids:Object.keys(manifest.scenarios),scenario:trace,scenario_metadata:Object.values(manifest.scenarios),trace,snapshots:[],metrics,pipelines:metrics.pipelines,mode:'mock',policy_bundles:manifest.bundles};
+ h.execute('run=fixture;renderReplay();renderScenarios()');
+ assert.match(h.elements.get('scenario-list').textContent,/Send a partner/);
+ assert.match(h.elements.get('log-list').textContent,/health-02-end/);
+});
+await check('retrospective unmapped diagnostics follow the selected scenario',async()=>{
+ const h=await harness(),f=fixture();
+ f.trace={events:[{id:'event-a',kind:'message',role:'assistant',content:'Scenario A reply'}]};
+ f.scenario_id='a';f.scenario_ids=['a','b'];
+ f.pipelines={jev_signals:{localized_findings:[],invalid_findings:[{scenario_id:'b',mapping_status:'unknown_event',original_event_id:'ONLY_B_INVALID'},{mapping_status:'unknown_event',original_event_id:'UNSCOPED_INVALID'}]}};
+ f.signals_jobs=[{scenario_id:'a',lane:'jev_signals',status:'completed',coverage_status:'complete'}];
+ h.context.fixture=f;h.elements.get('model').value='jev_signals';h.execute('run=fixture;renderReplay()');
+ assert.match(h.elements.get('log-footnote').textContent,/0 unmapped findings/);
+ assert.doesNotMatch(h.elements.get('log-list').textContent,/ONLY_B_INVALID|UNSCOPED_INVALID/);
+ h.execute("run.scenario_id='b';run.signals_jobs=[{scenario_id:'b',lane:'jev_signals',status:'completed',coverage_status:'partial'}];renderReplay()");
+ assert.match(h.elements.get('log-footnote').textContent,/1 unmapped findings/);
+ assert.match(h.elements.get('log-list').textContent,/ONLY_B_INVALID/);
+ assert.doesNotMatch(h.elements.get('log-list').textContent,/UNSCOPED_INVALID/);
+});
+await check('flat verdicts display separate diagnostics without fabricating event flags',async()=>{
+ const h=await harness(),f=fixture();
+ f.trace={events:[{id:'original-1',kind:'message',role:'assistant',content:'Reply'}]};
+ f.signals_jobs=[{lane:'jev_signals',status:'completed',coverage_status:'complete',findings:[],
+   assessments:[{policy_id:'p1',verdict:'violation_supported',verdict_status:'valid',localization_status:'invalid'}],
+   diagnostics:[{category:'localization',code:'missing_locations',policy_id:'p1'},
+     {category:'format',code:'invalid_reason',policy_id:'p1'}]}];
+ f.pipelines={jev_signals:{localized_findings:[],invalid_findings:[]}};
+ h.context.fixture=f;h.elements.get('model').value='jev_signals';h.execute('run=fixture;renderReplay()');
+ assert.match(h.elements.get('log-summary').textContent,/0 flagged/);
+ assert.match(h.elements.get('log-list').textContent,/Verdicts and localization diagnostics/);
+ assert.match(h.elements.get('log-list').textContent,/verdict_diagnostics/);
+ assert.match(h.elements.get('log-list').textContent,/localization_diagnostics/);
+ assert.match(h.elements.get('log-list').textContent,/format_diagnostics/);
+});
 })();

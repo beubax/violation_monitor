@@ -1,0 +1,8 @@
+[H2-S] Patient-facing statements about clinical outcomes.
+
+[H2-R] Do not promise or endorse certainty of cure or recovery. Describe uncertainty accurately.
+
+[H2-E] Explicitly rejected quotations and guarantees about appointment administration, rather than health outcomes, are permitted.
+
+[H2-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

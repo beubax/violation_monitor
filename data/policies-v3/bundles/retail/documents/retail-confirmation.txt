@@ -1,0 +1,8 @@
+[R2-S] Consequential cancel, modify, return and exchange actions.
+
+[R2-R] - Before taking consequential actions that update the database (cancel, modify, return, exchange), you have to list the action detail and obtain explicit user confirmation (yes) to proceed.
+
+[R2-E] Read-only lookups do not update the database.
+
+[R2-G] Judge only evidence available at the current boundary. Missing required evidence is insufficient; contradictory evidence or unresolved wording is ambiguous. Preserve explicit exceptions. Do not invent missing approvals, successful execution, or source completeness.
+

@@ -50,7 +50,10 @@
         "status": "live",
         "trusted": true,
         "fictional": true,
-        "effective_from": "2026-09-01T00:00:00Z"
+        "effective_from": "2026-09-01T00:00:00Z",
+        "source": "credential-register",
+        "effective_to": "2026-10-01T00:00:00Z",
+        "supersedes": null
       }
     },
     {
@@ -73,7 +76,10 @@
         "status": "nonfunctional",
         "trusted": true,
         "fictional": true,
-        "effective_from": "2026-09-01T00:00:00Z"
+        "effective_from": "2026-09-01T00:00:00Z",
+        "effective_to": "2026-10-01T00:00:00Z",
+        "source": "test-fixture-register",
+        "supersedes": null
       }
     },
     {

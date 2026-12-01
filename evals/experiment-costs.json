@@ -1,0 +1,14 @@
+[
+  {
+    "run_ids": [
+      "policy-v3-full-smoke-2026-10-06",
+      "policy-v3-full-evaluation-2026-10-06"
+    ],
+    "currency": "USD",
+    "signals_total_usd": "0.07",
+    "signals_analyses": 48,
+    "scenario_count": 24,
+    "source": "user confirmation, 2026-10-07",
+    "allocation": "Combined experiment total; no per-run or per-selector allocation"
+  }
+]

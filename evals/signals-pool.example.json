@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "signal_ids": [],
+  "maximum_runs": 0,
+  "poll_interval_seconds": 15,
+  "wait_budget_seconds": 900
+}

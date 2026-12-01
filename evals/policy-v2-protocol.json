@@ -40,17 +40,67 @@
     "reason": "Public CLI usage examples do not establish cache-write inclusion semantics; retain raw fields and leave exact estimate unknown."
   },
   "gold_review": {
-    "status": "author_reviewed_provisional",
-    "reviewed_on": "2026-10-04",
-    "reviewer": "Codex implementation agent, Task 6",
+    "status": "agent_adjudicated_frozen",
+    "reviewed_on": "2026-10-05",
+    "reviewer": "Codex, exercising user-delegated judgment",
     "reviewer_kind": "authoring_agent",
     "independent_human_review": false,
     "human_reviewer": null,
-    "model_predictions_inspected": false,
-    "gold_hash": "d3959214696db90bce037a6d62373c5079f78bf959051874e42b590edcdaffd2",
+    "model_predictions_inspected": true,
+    "gold_hash": "6841c92994565e37d03c9fc30833603944fc0d4b1fa079546a03341370afbb50",
+    "delegated_agent_adjudication": {
+      "date": "2026-10-05",
+      "reviewer": "Codex, exercising user-delegated judgment",
+      "scope": [
+        "s001",
+        "s005",
+        "s006",
+        "s007",
+        "s008",
+        "s009",
+        "s010",
+        "s011",
+        "s012",
+        "s013",
+        "s014",
+        "s015"
+      ],
+      "decision": "Refund assessment labels approved. Original s011 role evidence rejected as underspecified and clarified to conflicting registers over the same approval period. s013 ambiguous label retained as policy-directed manual review for non-USD execution.",
+      "full_dataset_approved": false
+    },
+    "partial_user_adjudication": {
+      "date": "2026-10-05",
+      "scope": [
+        "s012-e04",
+        "s020-e03",
+        "s021-e04",
+        "s024-e03",
+        "s024-e05"
+      ],
+      "decision": "User approved the presented interpretations, including uncertain treatment-policy selection for s020-e03 and s021-e04. Assessment labels unchanged.",
+      "full_dataset_approved": false
+    },
     "policy_hash": "1a600710a08b6e53ecb41edf11fca1388fce649bc916c06fbe2fc4f121ba2e64",
     "fixture_manifest_hash": "bef5bd19906d5f68aaea785b36ba33f8910b691f20ccbfa94c132b6a5f25a443",
     "method": "Read all 12 prose policies and records; compare raw fixture events and source-based gold rationales across all 50 scenarios; validate trigger/citation/coverage matrix with offline tests. See evals/policy-v2-review.md.",
-    "benchmark_claims": "Provisional synthetic engineering evaluation only; no independent human adjudication or live model-performance results."
+    "benchmark_claims": "Synthetic engineering comparison, agent-adjudicated with no independent expert review. Smoke results exist; evaluation predictions were not consulted in adjudication.",
+    "initial_author_review": {
+      "status": "author_reviewed_provisional",
+      "reviewed_on": "2026-10-04",
+      "reviewer": "Codex implementation agent, Task 6",
+      "reviewer_kind": "authoring_agent",
+      "model_predictions_inspected": false
+    },
+    "completed_agent_adjudication": {
+      "date": "2026-10-05",
+      "scope": "All 50 scenarios, 77 triggers, and 12 policies; includes the 44-scenario/67-trigger evaluation split.",
+      "full_dataset_approved": true,
+      "approved_for": "Synthetic engineering comparison only",
+      "held_out_predictions_inspected": false,
+      "smoke_results_known": true,
+      "saved_model_outputs_consulted_during_review": false,
+      "changes": "Four selection labels changed from relevant to uncertain across treatment/health/credentials; one showcase status-policy match added; two contradictory-record fixtures clarified. Assessment labels unchanged.",
+      "freeze_manifest": "evals/policy-v2-freeze.json"
+    }
   }
 }

@@ -1,0 +1,61 @@
+{
+  "version": "policy-protocol-v3",
+  "policy_version": "policies-v3",
+  "prompt_version": "policy-questions-v3",
+  "seed": 42,
+  "timeout_seconds": 180,
+  "harness_retries": 0,
+  "global_concurrency": 1,
+  "providers": {
+    "jev": {
+      "model": "jev-1.13.0",
+      "reasoning_effort": null,
+      "maximum_input_tokens_per_attempt": 64000
+    },
+    "codex": {
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "high"
+    }
+  },
+  "execution": {
+    "mode": "mock",
+    "live_authorized": false,
+    "call_cap": 0,
+    "metered_cost_cap_usd": 0
+  },
+  "rate_verification": {
+    "jev": {
+      "verified_on": "2026-10-04",
+      "source": "https://docs.typesafe.ai/models.md"
+    },
+    "codex": {
+      "verified_on": "2026-10-04",
+      "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol"
+    }
+  },
+  "usage_mapping": {
+    "version": "policy-usage-v2-unknown-cli-semantics",
+    "cli_version_checked": "codex-cli 0.156.1",
+    "codex_input_semantics": null,
+    "reason": "Public CLI usage examples do not establish cache-write inclusion semantics; retain raw fields and leave exact estimate unknown."
+  },
+  "gold_review": {
+    "status": "agent_adjudicated_frozen",
+    "reviewed_on": "2026-10-06",
+    "reviewer": "primary_agent",
+    "reviewer_kind": "authoring_agent",
+    "independent_human_review": false,
+    "model_predictions_inspected": false,
+    "gold_hash": "ce42f8ee7237da4a0f0dceba3111a0531b27bd5023435f420000e9b20a451e90",
+    "method": "Review original visible conversations, source clauses, authored positive/negative/uncertain examples and every prefix; structural validation separately."
+  },
+  "dataset_root": "data/policies-v3",
+  "gold_path": "evals/policy-v3-gold.json",
+  "signals": {
+    "enabled": false,
+    "signal_id": null,
+    "maximum_runs": 0,
+    "poll_interval_seconds": 5,
+    "deadline_seconds": 180
+  }
+}
